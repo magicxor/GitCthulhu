@@ -157,7 +157,9 @@ impl RepoTab {
             return;
         }
         let minutes = crate::settings::get_or_default(cx).auto_fetch_minutes;
-        let window_active = self.loader.inactive_since.is_none();
+        // Asked at every tick, not remembered: a tab opened while the app is in the background has seen no
+        // activation change yet.
+        let window_active = crate::forge::window_active(cx);
         if !self.auto_fetch.cadence.tick(minutes, window_active)
             || self.busy.is_some()
             || self.auto_fetch.running.is_some()

@@ -1096,6 +1096,15 @@ fn fixture_force_push_after_amend_uses_lease(cx: &mut TestAppContext) {
 // ----------------------------------------------------------------------------------------------------------------
 // The background fetch (`tab::auto_fetch`) against a real remote.
 
+/// Says whether the app's window is the active one (the background fetch is rarer while it is not).
+fn window_is_active(cx: &mut TestAppContext, active: bool) {
+    cx.update(|cx| {
+        cx.set_global(crate::forge::ActivityOverride(std::rc::Rc::new(
+            std::cell::Cell::new(active),
+        )))
+    });
+}
+
 /// One tick of the tab's background fetch loop (a minute of the "Fetch automatically" setting).
 fn background_tick(cx: &mut TestAppContext, tab: &Entity<RepoTab>) {
     cx.update(|cx| tab.update(cx, |t, cx| t.auto_fetch_tick(cx)));
@@ -1137,6 +1146,7 @@ fn behind(r: &Remote) -> String {
 /// is no operation of the tab, shows no toast and leaves `FETCH_HEAD` alone.
 #[gpui_kit::test]
 fn fixture_background_fetch_is_silent(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
     let r = Remote::new();
     let (_handle, app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
     r.publish("theirs.txt");
@@ -1177,6 +1187,7 @@ fn fixture_background_fetch_is_silent(cx: &mut TestAppContext) {
 /// The setting is the interval in minutes (one tick each); 0 turns the background fetch off.
 #[gpui_kit::test]
 fn fixture_background_fetch_follows_the_setting(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
     let r = Remote::new();
     let (_handle, _app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
     cx.update(|cx| crate::settings::update(cx, |s| s.auto_fetch_minutes = 0));
@@ -1203,10 +1214,43 @@ fn fixture_background_fetch_follows_the_setting(cx: &mut TestAppContext) {
     assert_eq!(behind(&r), "2", "two minutes after it the next fetch ran");
 }
 
+/// A tab opened while the app is in the background fetches once and then at the slower pace at once: the pace is
+/// read from the window at every tick, not from an activation change the tab has not seen yet.
+#[gpui_kit::test]
+fn fixture_background_fetch_is_rarer_in_an_inactive_window(cx: &mut TestAppContext) {
+    window_is_active(cx, false);
+    let r = Remote::new();
+    let (_handle, _app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
+    background_tick(cx, &tab);
+    wait_for_fetches(cx, &tab);
+    r.publish("theirs.txt");
+    for minute in 1..5 {
+        background_tick(cx, &tab);
+        assert!(
+            !background_fetch_runs(cx, &tab),
+            "minute {minute} in the background: nothing is due at a one-minute setting"
+        );
+    }
+    background_tick(cx, &tab);
+    wait_for_fetches(cx, &tab);
+    assert_eq!(behind(&r), "1", "the fifth minute fetches");
+
+    window_is_active(cx, true);
+    r.publish("more.txt");
+    background_tick(cx, &tab);
+    wait_for_fetches(cx, &tab);
+    assert_eq!(
+        behind(&r),
+        "2",
+        "back in the foreground: every minute again"
+    );
+}
+
 /// A remote that does not answer is nobody's problem until the user fetches: no toast, no dialog, and the tries
 /// become rarer. The user's own fetch that works ends the back-off.
 #[gpui_kit::test]
 fn fixture_background_fetch_fails_silently_and_backs_off(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
     let r = Remote::new();
     let gone = r.fx.dir.path().join("gone.git");
     r.fx.git(&["remote", "set-url", "origin", &gone.to_string_lossy()]);
@@ -1253,6 +1297,7 @@ fn fixture_background_fetch_fails_silently_and_backs_off(cx: &mut TestAppContext
 /// remote-tracking refs (the loser of that race fails with "cannot lock ref").
 #[gpui_kit::test]
 fn fixture_fetch_waits_for_the_background_fetch(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
     let r = Remote::new();
     let (handle, app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
     r.publish("theirs.txt");

@@ -1253,6 +1253,25 @@ fn fixture_background_fetch_is_rarer_in_an_inactive_window(cx: &mut TestAppConte
     );
 }
 
+/// A remote added in a terminal is fetched by the next background fetch although the tab has not reloaded the
+/// configuration: the watcher's reloads wait while the window is inactive, which is when this fetch runs alone.
+#[gpui_kit::test]
+fn fixture_background_fetch_sees_a_remote_added_outside_the_app(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
+    let r = Remote::new();
+    let (_handle, _app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
+    // No watcher in this fixture: the tab's repository still has the configuration it was opened with.
+    r.fx.git(&["remote", "add", "second", &r.remote]);
+    background_tick(cx, &tab);
+    wait_for_fetches(cx, &tab);
+    let fetched =
+        r.fx.git(&["for-each-ref", "--format=%(refname)", "refs/remotes/second"]);
+    assert!(
+        fetched.contains("refs/remotes/second/main"),
+        "the new remote was fetched: {fetched:?}"
+    );
+}
+
 /// A remote that does not answer is nobody's problem until the user fetches: no toast, no dialog, and the tries
 /// become rarer. The user's own fetch that works ends the back-off.
 #[gpui_kit::test]

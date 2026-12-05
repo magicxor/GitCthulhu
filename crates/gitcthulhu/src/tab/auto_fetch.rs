@@ -255,6 +255,12 @@ impl AutoFetch {
         let ctx = OpContext::silent(cancel.clone());
         let fetch = cx
             .background_spawn(async move {
+                // The remotes are read from the repository's cached configuration, and the watcher's reloads of
+                // it wait while the window is inactive, which is when this fetch runs alone: a remote that was
+                // added or renamed in a terminal meanwhile must not be missed.
+                if let Err(error) = crate::backend::loaders::reload_config(&handle.repo) {
+                    tracing::debug!("the background fetch uses the cached configuration: {error}");
+                }
                 let opts = FetchOptions {
                     write_fetch_head: false,
                     ..fetch_options(FetchTarget::All)

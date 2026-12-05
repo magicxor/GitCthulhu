@@ -544,11 +544,13 @@ fn unattended_commands_keep_credential_helpers_quiet() {
         "gcm=never",
         "what git starts for an unattended command must not interact"
     );
+    // Whatever the environment of the test run says (a headless machine may set `never` itself) is passed on.
+    let inherited = std::env::var("GCM_INTERACTIVE").unwrap_or_default();
     let prompter = Arc::new(support::TestPrompter::new([Some("alice")]));
-    assert_ne!(
+    assert_eq!(
         helper_sees(&fixture.op_ctx(CancelToken::new(), prompter)),
-        "gcm=never",
-        "with somebody to ask, the helper may ask too"
+        format!("gcm={inherited}"),
+        "with somebody to ask, the helper's setting is left as it was"
     );
 }
 

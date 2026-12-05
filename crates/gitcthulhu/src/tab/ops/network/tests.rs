@@ -1105,13 +1105,21 @@ fn window_is_active(cx: &mut TestAppContext, active: bool) {
     });
 }
 
-/// One tick of the tab's background fetch loop (a minute of the "Fetch automatically" setting).
+/// The background fetch of the repository of `tab`.
+fn background_fetch(tab: &Entity<RepoTab>, cx: &App) -> Entity<crate::tab::auto_fetch::AutoFetch> {
+    tab.read(cx)
+        .auto_fetch
+        .clone()
+        .expect("an open tab of a repository has a background fetch")
+}
+
+/// One tick of the background fetch loop of the tab's repository (a minute of the "Fetch automatically" setting).
 fn background_tick(cx: &mut TestAppContext, tab: &Entity<RepoTab>) {
-    cx.update(|cx| tab.update(cx, |t, cx| t.auto_fetch_tick(cx)));
+    cx.update(|cx| background_fetch(tab, cx).update(cx, |fetch, cx| fetch.tick(cx)));
 }
 
 fn background_fetch_runs(cx: &mut TestAppContext, tab: &Entity<RepoTab>) -> bool {
-    cx.update(|cx| tab.read(cx).auto_fetch.running().is_some())
+    cx.update(|cx| background_fetch(tab, cx).read(cx).running().is_some())
 }
 
 /// Waits (test and wall time) until neither the background fetch nor an operation runs: both are real processes.
@@ -1120,8 +1128,7 @@ fn wait_for_fetches(cx: &mut TestAppContext, tab: &Entity<RepoTab>) {
     loop {
         cx.run_until_parked();
         if cx.update(|cx| {
-            let tab = tab.read(cx);
-            tab.busy().is_none() && tab.auto_fetch.running().is_none()
+            tab.read(cx).busy().is_none() && background_fetch(tab, cx).read(cx).running().is_none()
         }) {
             // The reloads the fetch asked for.
             for _ in 0..30 {
@@ -1255,8 +1262,9 @@ fn fixture_background_fetch_fails_silently_and_backs_off(cx: &mut TestAppContext
     let gone = r.fx.dir.path().join("gone.git");
     r.fx.git(&["remote", "set-url", "origin", &gone.to_string_lossy()]);
     let (handle, app, tab) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
-    let failures =
-        |cx: &mut TestAppContext| cx.update(|cx| tab.read(cx).auto_fetch.cadence.failures());
+    let failures = |cx: &mut TestAppContext| {
+        cx.update(|cx| background_fetch(&tab, cx).read(cx).cadence().failures())
+    };
 
     background_tick(cx, &tab);
     wait_for_fetches(cx, &tab);
@@ -1316,5 +1324,120 @@ fn fixture_fetch_waits_for_the_background_fetch(cx: &mut TestAppContext) {
         toasts,
         ["Fetch completed"],
         "the user's fetch succeeded after the background one"
+    );
+}
+
+/// Another tab in the window of `app`, over the work tree at `path` of the fixture's repository.
+fn add_worktree_tab(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    app: &Entity<crate::app_view::AppView>,
+    fx: &Fixture,
+    path: &std::path::Path,
+) -> Entity<RepoTab> {
+    use crate::tab::{PrompterMode, TabId, TabOptions};
+
+    let undo = cx.update(|cx| crate::app::undo_settings(cx));
+    let repo = crate::backend::handle::open_repo(&fx.runtime(), path, &undo)
+        .expect("the linked worktree opens");
+    let tab = cx
+        .update_window(handle, |_, window, cx| {
+            let name = repo.display_name();
+            let tab = cx.new(|cx| {
+                RepoTab::new(
+                    TabId::next(),
+                    crate::backend::handle::TabBackend::Real(Arc::new(repo)),
+                    name,
+                    path.to_owned(),
+                    TabOptions {
+                        watch: false,
+                        prompter: PrompterMode::Refuse,
+                        auto_fetch: false,
+                    },
+                    window,
+                    cx,
+                )
+            });
+            app.update(cx, |app, cx| {
+                app.add_repo_tab(tab.clone(), true, window, cx)
+            });
+            tab.update(cx, |tab, cx| tab.reload(RefreshSet::ALL, cx));
+            tab
+        })
+        .expect("window");
+    cx.run_until_parked();
+    tab
+}
+
+/// The tabs of a repository and of its linked worktree share remotes and remote-tracking refs, so they share one
+/// background fetch: a tick fetches once for both, both reload, an operation of either tab waits for it, and
+/// closing one of them leaves it to the other.
+#[gpui_kit::test]
+fn fixture_tabs_of_one_repository_share_the_background_fetch(cx: &mut TestAppContext) {
+    window_is_active(cx, true);
+    let r = Remote::new();
+    let linked = r.fx.dir.path().join("linked");
+    r.fx.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "side",
+        &linked.to_string_lossy(),
+    ]);
+    let (handle, app, main) = mount_fixture(cx, &r.fx, DEFAULT_SIZE);
+    let side = add_worktree_tab(cx, handle, &app, &r.fx, &linked);
+    assert!(
+        cx.update(|cx| background_fetch(&main, cx) == background_fetch(&side, cx)),
+        "both work trees have the same common git dir, so their tabs have one fetch"
+    );
+
+    r.publish("theirs.txt");
+    background_tick(cx, &side);
+    assert!(
+        background_fetch_runs(cx, &main),
+        "the fetch runs for the repository, whichever tab's work tree it uses"
+    );
+    assert!(
+        cx.update_window(handle, |_, window, cx| {
+            main.update(cx, |t, cx| t.fetch_all(window, cx))
+        })
+        .expect("window"),
+        "a Fetch in the other tab is accepted and waits for it"
+    );
+    wait_for_fetches(cx, &main);
+    assert_eq!(behind(&r), "1", "the commit arrived");
+    let toasts = cx.update(|cx| toast_texts(&app, cx));
+    assert!(
+        toasts.iter().all(|toast| toast == "Fetch completed"),
+        "the user's fetch did not lose a race for the refs: {toasts:?}"
+    );
+    let shown_in = |tab: &Entity<RepoTab>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let refs = tab.read(cx).ctx().model.read(cx).refs.value.clone();
+            refs.and_then(|refs| {
+                refs.remotes
+                    .iter()
+                    .flat_map(|remote| &remote.branches)
+                    .find(|branch| branch.name == "main")
+                    .map(|branch| branch.target.to_string())
+            })
+        })
+    };
+    let fetched = r.fx.git(&["rev-parse", "origin/main"]).trim().to_owned();
+    assert_eq!(
+        shown_in(&side, cx).as_deref(),
+        Some(fetched.as_str()),
+        "the tab of the linked worktree reloaded its refs as well"
+    );
+
+    cx.update(|cx| side.update(cx, |tab, cx| tab.close(cx)));
+    r.publish("more.txt");
+    background_tick(cx, &main);
+    wait_for_fetches(cx, &main);
+    assert_eq!(
+        behind(&r),
+        "2",
+        "the remaining tab keeps the fetch after the other one was closed"
     );
 }

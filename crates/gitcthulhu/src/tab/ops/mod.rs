@@ -676,11 +676,11 @@ impl RepoTab {
                 let (pump, progress) = ProgressPump::channel();
                 self.start_progress_pump(progress, cx);
                 // A background fetch in flight moves the refs this operation moves: it ends first.
-                let fetch_in_flight = if kind.updates_remote_refs() {
-                    self.auto_fetch.running()
-                } else {
-                    None
-                };
+                let fetch_in_flight = self
+                    .auto_fetch
+                    .as_ref()
+                    .filter(|_| kind.updates_remote_refs())
+                    .and_then(|fetch| fetch.read(cx).running());
                 let waiting = cancel.clone();
                 let ctx = op_context(cancel, pump, self.prompter.clone(), label);
                 let asker = self.asker.clone();
@@ -882,8 +882,11 @@ impl RepoTab {
         if stale_diff {
             refresh |= RefreshSet::STATUS;
         }
-        if result.is_ok() && matches!(kind, OpKind::Fetch | OpKind::Pull) {
-            self.auto_fetch.cadence.user_fetched();
+        if result.is_ok()
+            && matches!(kind, OpKind::Fetch | OpKind::Pull)
+            && let Some(fetch) = &self.auto_fetch
+        {
+            fetch.update(cx, |fetch, _| fetch.user_fetched());
         }
         self.reload(refresh, cx);
         self.emit(

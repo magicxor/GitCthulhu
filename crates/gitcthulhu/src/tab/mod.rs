@@ -135,8 +135,8 @@ pub struct TabOptions {
     /// into the deterministic test scheduler).
     pub watch: bool,
     pub prompter: PrompterMode,
-    /// Run the background fetch loop (default true; false in unit tests, where its timer would fetch whenever a
-    /// test moves the clock: tests call `auto_fetch_tick` themselves).
+    /// Run the background fetch loop of the repository (default true; false in unit tests, where its timer would
+    /// fetch whenever a test moves the clock: tests call `AutoFetch::tick` themselves).
     pub auto_fetch: bool,
 }
 
@@ -185,7 +185,9 @@ pub struct RepoTab {
     pub(crate) overlay_task: Option<Task<()>>,
     pub(crate) progress_task: Option<Task<()>>,
     pub(crate) loader: Loader,
-    pub(crate) auto_fetch: auto_fetch::AutoFetch,
+    /// The background fetch of the repository, shared with its other tabs (`None` without a repository, and once
+    /// the tab is closed).
+    pub(crate) auto_fetch: Option<Entity<auto_fetch::AutoFetch>>,
     pub(crate) undo: undo_settings::UndoState,
     pub(crate) views: RegionViews,
     pub(crate) focus: FocusHandle,
@@ -265,6 +267,7 @@ impl RepoTab {
             }),
         ];
         let focus = cx.focus_handle();
+        let auto_fetch = auto_fetch::attach(&ctx.backend, cx.weak_entity(), options.auto_fetch, cx);
         // A dialog that closes hands the focus back into the frame: the overlay of a running operation takes it.
         subscriptions.push(cx.on_focus_in(&focus, window, |tab, window, cx| {
             tab.focus_overlay_if_free(window, cx)
@@ -282,7 +285,7 @@ impl RepoTab {
             overlay_task: None,
             progress_task: None,
             loader: Loader::default(),
-            auto_fetch: auto_fetch::AutoFetch::default(),
+            auto_fetch,
             undo: undo_settings::UndoState::new(UndoSettings::from_settings(
                 &crate::settings::get_or_default(cx),
             )),
@@ -298,9 +301,6 @@ impl RepoTab {
         };
         if tab.options.watch {
             tab.start_watcher(cx);
-        }
-        if tab.options.auto_fetch {
-            tab.start_auto_fetch(cx);
         }
         tab
     }
@@ -345,8 +345,8 @@ impl RepoTab {
         self.ctx.events.update(cx, |_, cx| cx.emit(event));
     }
 
-    /// Stops the watcher and the background fetch and cancels every read and the running operation (tab closed).
-    /// Idempotent.
+    /// Stops the watcher, leaves the repository's background fetch and cancels every read and the running operation
+    /// (tab closed). Idempotent.
     ///
     /// An operation that cannot be cancelled (`Cancellable::No`) is left to finish in the background: killing it
     /// could leave the repository half-way through a checkout or rebase. A `WithWarning` one is cancelled, so the
@@ -361,7 +361,10 @@ impl RepoTab {
         }
         self.watcher_task = None;
         self.loader.cancel_all();
-        self.stop_auto_fetch();
+        if let Some(fetch) = self.auto_fetch.take() {
+            let tab = cx.entity_id();
+            fetch.update(cx, |fetch, _| fetch.detach(tab));
+        }
         if let Some(busy) = &self.busy
             && busy.cancellable != ops::Cancellable::No
         {

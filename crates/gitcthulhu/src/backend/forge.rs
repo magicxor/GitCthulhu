@@ -859,6 +859,7 @@ pub fn checkout_pull_request(
             prune: Some(false),
             tags: TagFetch::None,
             refspecs: vec![plan.fetch_refspec.clone()],
+            write_fetch_head: true,
         },
     )?);
     refresh |= super::RefreshSet::REMOTES | super::RefreshSet::LOG | super::RefreshSet::BRANCHES;

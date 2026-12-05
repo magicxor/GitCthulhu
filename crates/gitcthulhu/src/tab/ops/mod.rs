@@ -675,6 +675,13 @@ impl RepoTab {
             TabBackend::Real(handle) => {
                 let (pump, progress) = ProgressPump::channel();
                 self.start_progress_pump(progress, cx);
+                // A background fetch in flight moves the refs this operation moves: it ends first.
+                let fetch_in_flight = if kind.updates_remote_refs() {
+                    self.auto_fetch.running()
+                } else {
+                    None
+                };
+                let waiting = cancel.clone();
                 let ctx = op_context(cancel, pump, self.prompter.clone(), label);
                 let asker = self.asker.clone();
                 let parts = BgParts {
@@ -688,6 +695,11 @@ impl RepoTab {
                     extra_refresh,
                 };
                 let bg = cx.background_spawn(async move {
+                    if let Some(fetch) = fetch_in_flight
+                        && !super::auto_fetch::ended_before_cancel(fetch, &waiting).await
+                    {
+                        return BgResult::failed(OpFailure::Cancelled, RefreshSet::empty());
+                    }
                     catch_panic(kind, || execute(&handle, parts, ctx, asker)).unwrap_or_else(
                         |text| BgResult::failed(OpFailure::Other(text), RefreshSet::ALL),
                     )
@@ -869,6 +881,9 @@ impl RepoTab {
         let stale_diff = matches!(&result, Err(f) if f.git_kind() == Some(GitErrorKind::StaleDiff));
         if stale_diff {
             refresh |= RefreshSet::STATUS;
+        }
+        if result.is_ok() && matches!(kind, OpKind::Fetch | OpKind::Pull) {
+            self.auto_fetch.cadence.user_fetched();
         }
         self.reload(refresh, cx);
         self.emit(

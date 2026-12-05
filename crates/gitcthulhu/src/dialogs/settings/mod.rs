@@ -387,6 +387,7 @@ struct Fields {
     date_format: Entity<OutlinedField>,
     undo_entries: Entity<NumberField>,
     undo_days: Entity<NumberField>,
+    auto_fetch: Entity<NumberField>,
     proxy_host: Entity<OutlinedField>,
     proxy_port: Entity<NumberField>,
     proxy_user: Entity<OutlinedField>,
@@ -426,6 +427,7 @@ impl SettingsView {
             cx.new(|cx| OutlinedField::password(ids::field("proxy-password"), window, cx));
         let undo_entries = cx.new(|cx| NumberField::new(ids::field("undo-entries"), window, cx));
         let undo_days = cx.new(|cx| NumberField::new(ids::field("undo-days"), window, cx));
+        let auto_fetch = cx.new(|cx| NumberField::new(ids::field("auto-fetch"), window, cx));
         let proxy_port = cx.new(|cx| NumberField::new(ids::field("proxy-port"), window, cx));
         let custom_theme = cx.new(|cx| ThemeEditor::new(ids::THEME_EDITOR, window, cx));
 
@@ -447,6 +449,9 @@ impl SettingsView {
         });
         undo_days.update(cx, |f, cx| {
             f.set_value(u64::from(s.undo_keep_days), window, cx)
+        });
+        auto_fetch.update(cx, |f, cx| {
+            f.set_value(u64::from(s.auto_fetch_minutes), window, cx)
         });
         if s.proxy_port != 0 {
             proxy_port.update(cx, |f, cx| f.set_value(u64::from(s.proxy_port), window, cx));
@@ -559,6 +564,21 @@ impl SettingsView {
             },
         ));
         subscriptions.push(cx.subscribe_in(
+            &auto_fetch,
+            window,
+            |_, field, event: &NumberEvent, _, cx| match event {
+                // 0 turns the background fetch off.
+                NumberEvent::Changed(Some(v))
+                    if *v <= u64::from(settings::AUTO_FETCH_MAX_MINUTES) =>
+                {
+                    let v = *v as u32;
+                    settings::update(cx, |s| s.auto_fetch_minutes = v);
+                }
+                NumberEvent::Changed(Some(_)) => field.update(cx, |f, cx| f.reject(cx)),
+                NumberEvent::Changed(None) => {}
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
             &proxy_port,
             window,
             |_, field, event: &NumberEvent, _, cx| match event {
@@ -580,6 +600,7 @@ impl SettingsView {
                 date_format,
                 undo_entries,
                 undo_days,
+                auto_fetch,
                 proxy_host,
                 proxy_port,
                 proxy_user,

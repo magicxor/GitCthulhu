@@ -16,16 +16,19 @@ command line. GitCthulhu never passes `--no-verify` unless you choose "Retry wit
 - **Log**: commit graph with branch, tag and remote chips, search, uncommitted-changes row, commit details with the
   changed files, and per-commit actions: checkout, create branch or tag, cherry-pick, revert, reset (soft, mixed,
   hard), interactive rebase from a commit.
-- **Side panel**: local branches, remotes and remote branches, tags, stashes, submodules and linked worktrees, with a
-  filter. Branch actions include checkout, merge, rebase, rename, delete, upstream, push and pull; stash apply, pop
-  and drop; submodule add, init, update, sync and delete; worktree add, open in a tab, lock, unlock, remove and prune.
+- **Side panel**: local branches (with the number of commits ahead of and behind their upstream), remotes and remote
+  branches, tags, stashes, submodules and linked worktrees, with a filter. Branch actions include checkout, merge,
+  rebase, rename, delete, upstream, push and pull; stash apply, pop and drop; submodule add, init, update, sync and
+  delete; worktree add, open in a tab, lock, unlock, remove and prune.
 - **Status and commit**: staged and unstaged lists (flat or tree), stage and unstage whole files, hunks or single
   lines, discard, commit, amend, sign-off and author override, a commit message draft that survives restarts, and
   merge, cherry-pick, revert and rebase states with continue, skip and abort.
 - **Diff**: unified and split views with syntax highlighting, image, binary and submodule diffs, blame and file
   history.
 - **Remotes**: fetch, pull (merge or rebase), push, force push, push tags, remote management, and username/password
-  dialogs that answer Git's askpass prompts. Proxy settings are passed to Git.
+  dialogs that answer Git's askpass prompts. Proxy settings are passed to Git. All remotes are also fetched in the
+  background (every minute by default, "Fetch automatically" in Settings; 0 turns it off): silently, without
+  prompts, and less often while the window is inactive.
 - **Undo and redo**: before each mutating operation the app records a snapshot (under `refs/gitcthulhu/oplog/*`);
   Undo, Redo and a history popover restore earlier states. Untracked files that an operation would delete are
   captured within a size budget; when they cannot be captured the app asks before deleting them.

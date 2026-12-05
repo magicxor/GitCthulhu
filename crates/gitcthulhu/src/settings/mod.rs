@@ -134,6 +134,8 @@ pub struct Settings {
     pub auto_stash_on_merge: bool,
     pub pull_with_rebase: bool,
     pub push_with_lease: bool,
+    /// Minutes between the background fetches of a tab's remotes, at most [`AUTO_FETCH_MAX_MINUTES`]; 0 = never.
+    pub auto_fetch_minutes: u32,
     pub use_proxy: bool,
     pub proxy_type: ProxyType,
     pub proxy_host: String,
@@ -185,6 +187,7 @@ impl Default for Settings {
             auto_stash_on_merge: true,
             pull_with_rebase: false,
             push_with_lease: true,
+            auto_fetch_minutes: 1,
             use_proxy: false,
             proxy_type: ProxyType::Http,
             proxy_host: String::new(),
@@ -224,13 +227,16 @@ fn consent_from_bool_or_text<'de, D: serde::Deserializer<'de>>(
     })
 }
 
+/// The longest "Fetch automatically" interval: an hour.
+pub const AUTO_FETCH_MAX_MINUTES: u32 = 60;
+
 /// The scale factors offered in Appearance: 75 % to 300 % in steps of 25 (09 §3.18).
 pub const SCALE_CHOICES: [f32; 10] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0];
 
 impl Settings {
     /// Loads settings from `path`: defaults when missing, defaults plus a backup when corrupt, the defaults of the
-    /// keys whose values do not fit plus a backup otherwise (see [`load`]). The scale is clamped to the supported
-    /// range.
+    /// keys whose values do not fit plus a backup otherwise (see [`load`]). The scale and the fetch interval are
+    /// clamped to the supported ranges.
     pub fn load_from(path: &Path) -> Loaded<Settings> {
         load::<Settings>(path).map(Settings::sanitized)
     }
@@ -258,6 +264,7 @@ impl Settings {
         } else {
             1.0
         };
+        self.auto_fetch_minutes = self.auto_fetch_minutes.min(AUTO_FETCH_MAX_MINUTES);
         self
     }
 }

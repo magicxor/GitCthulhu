@@ -89,6 +89,7 @@ fn add_inert_tab(
                 TabOptions {
                     watch: false,
                     prompter: PrompterMode::Refuse,
+                    auto_fetch: false,
                 },
                 window,
                 cx,

@@ -434,6 +434,11 @@ fn execute(
             askpass::transport_settings(config_dir, rt.config().host_key_policy, rt.base_env());
         vars.extend(transport_env);
         args.extend(transport_args);
+        if !ctx.prompter.can_prompt() {
+            // Our askpass refuses every prompt of this command; a credential helper with a window of its own must
+            // not ask either (`CredentialPrompter::can_prompt`).
+            vars.push(("GCM_INTERACTIVE".into(), "never".into()));
+        }
     }
     let GitCommand {
         args: cmd_args,

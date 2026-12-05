@@ -114,6 +114,7 @@ fn fetch_opts(target: FetchTarget) -> FetchOptions {
         prune: None,
         tags: TagFetch::Default,
         refspecs: vec![],
+        write_fetch_head: true,
     }
 }
 
@@ -429,6 +430,33 @@ fn fetch_prune_removes_deleted_branch() {
 }
 
 #[test]
+fn fetch_without_fetch_head_leaves_the_users_fetch_head() {
+    let w = world();
+    let other = w.other("other");
+    let fetch_head = other.path.join(".git").join("FETCH_HEAD");
+    let before = std::fs::read(&fetch_head).expect("the user's own fetch wrote FETCH_HEAD");
+    w.work.write("b.txt", "two\n");
+    w.work.commit_all("two");
+    w.work.git(&["push", "-q", "origin", "main"]);
+
+    let repo = other.open();
+    let mut opts = fetch_opts(FetchTarget::All);
+    opts.write_fetch_head = false;
+    let out = network::fetch(&repo, &ctx_of(&other), &opts).expect("fetch works");
+    assert_eq!(out.value.updated_refs, 1, "origin/main moved all the same");
+    assert_eq!(
+        other.git(&["rev-parse", "origin/main"]).trim(),
+        w.remote_head(),
+        "the remote-tracking ref has the new commit"
+    );
+    assert_eq!(
+        std::fs::read(&fetch_head).expect("FETCH_HEAD is still there"),
+        before,
+        "FETCH_HEAD still names what the user fetched last"
+    );
+}
+
+#[test]
 fn fetch_all_reports_per_remote_errors() {
     let w = world();
     let other = w.other("other");
@@ -462,6 +490,65 @@ fn fetch_all_reports_per_remote_errors() {
     assert!(
         network::fetch(&repo, &ctx_of(&other), &fetch_opts(FetchTarget::All)).is_err(),
         "all remotes failed: Err"
+    );
+}
+
+/// A remote that wants a password: when the user cancels the prompt the whole fetch ends, but when nobody can be
+/// asked (a `NoPrompter`, the GUI's background fetch) only that remote fails and the others are still fetched.
+#[test]
+fn fetch_all_goes_on_after_a_prompt_nobody_could_answer() {
+    let w = world();
+    let other = w.other("other");
+    // A stand-in for ssh that asks for a password through the askpass of its environment, as OpenSSH does.
+    let fake_ssh = w.env.path("fake-ssh.sh");
+    std::fs::write(
+        &fake_ssh,
+        "\"$SSH_ASKPASS\" \"alice@gitcthulhu.invalid's password: \" >/dev/null\nexit 255\n",
+    )
+    .expect("the script can be written");
+    let fake_ssh = fake_ssh.to_string_lossy().replace('\\', "/");
+    other.git(&["config", "core.sshCommand", &format!("sh '{fake_ssh}'")]);
+    other.git(&["config", "ssh.variant", "ssh"]);
+    // Sorts before `origin`, so it is fetched first.
+    other.git(&[
+        "remote",
+        "add",
+        "asks",
+        "ssh://alice@gitcthulhu.invalid/repo.git",
+    ]);
+    w.work.write("b.txt", "b\n");
+    w.work.commit_all("two");
+    w.work.git(&["push", "-q", "origin", "main"]);
+    let repo = other.open();
+
+    let cancelling = Arc::new(support::TestPrompter::new([None]));
+    let attended = other.op_ctx(CancelToken::new(), cancelling.clone());
+    assert_kind(
+        network::fetch(&repo, &attended, &fetch_opts(FetchTarget::All)),
+        GitErrorKind::AuthCancelled,
+        "the user cancelled the prompt: the fetch ends there",
+    );
+    assert_eq!(cancelling.requests().len(), 1, "the prompt was shown");
+    assert_ne!(
+        other.git(&["rev-parse", "origin/main"]).trim(),
+        w.remote_head(),
+        "origin was not fetched after the cancelled prompt"
+    );
+
+    let out = network::fetch(&repo, &ctx_of(&other), &fetch_opts(FetchTarget::All))
+        .expect("origin answers, so the unattended fetch works");
+    let failed: Vec<&str> = out
+        .value
+        .per_remote
+        .iter()
+        .filter(|(_, result)| result.is_err())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(failed, ["asks"], "only the remote that asked failed");
+    assert_eq!(
+        other.git(&["rev-parse", "origin/main"]).trim(),
+        w.remote_head(),
+        "origin was fetched although the remote before it wanted a password"
     );
 }
 

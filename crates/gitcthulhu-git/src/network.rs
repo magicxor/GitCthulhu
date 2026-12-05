@@ -199,7 +199,8 @@ fn remove_dir_with_retries(path: &Path) {
 /// (§1.5).
 ///
 /// `FetchTarget::All` fetches every configured remote, one process each; failures are collected per remote and the
-/// call fails only if every attempted remote failed. A cancelled credential prompt stops the loop.
+/// call fails only if every attempted remote failed. A credential prompt the user cancelled stops the loop; a prompt
+/// nobody could be asked about (`CredentialPrompter::can_prompt`) fails only its remote.
 pub fn fetch(repo: &Repo, ctx: &OpContext, opts: &FetchOptions) -> Result<OpOutcome<FetchReport>> {
     ctx.cancel.check()?;
     let local = repo.local();
@@ -246,7 +247,8 @@ pub fn fetch(repo: &Repo, ctx: &OpContext, opts: &FetchOptions) -> Result<OpOutc
             Err(err) => {
                 failed += 1;
                 per_remote.push((remote.clone(), Err(error_summary(&err))));
-                let stop = matches!(err, GitError::AuthCancelled { .. });
+                let stop =
+                    matches!(err, GitError::AuthCancelled { .. }) && ctx.prompter.can_prompt();
                 if first_error.is_none() {
                     first_error = Some(err);
                 }
@@ -287,6 +289,9 @@ fn fetch_command(repo: &Repo, remote: &str, opts: &FetchOptions) -> GitCommand {
         TagFetch::Default => {}
         TagFetch::All => cmd = cmd.arg("--tags"),
         TagFetch::None => cmd = cmd.arg("--no-tags"),
+    }
+    if !opts.write_fetch_head {
+        cmd = cmd.arg("--no-write-fetch-head");
     }
     cmd.arg("--").arg(remote).args(&opts.refspecs)
 }

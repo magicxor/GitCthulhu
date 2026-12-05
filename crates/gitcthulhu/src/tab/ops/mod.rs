@@ -675,6 +675,20 @@ impl RepoTab {
             TabBackend::Real(handle) => {
                 let (pump, progress) = ProgressPump::channel();
                 self.start_progress_pump(progress, cx);
+                // A background fetch in flight moves the refs this operation moves: it ends first, or is stopped
+                // when it takes too long.
+                let fetch_in_flight = self
+                    .auto_fetch
+                    .as_ref()
+                    .filter(|_| kind.updates_remote_refs())
+                    .and_then(|fetch| fetch.read(cx).running())
+                    .map(|(fetch, stop)| {
+                        let patience = cx
+                            .background_executor()
+                            .timer(super::auto_fetch::OPERATION_WAITS);
+                        (fetch, stop, patience)
+                    });
+                let waiting = cancel.clone();
                 let ctx = op_context(cancel, pump, self.prompter.clone(), label);
                 let asker = self.asker.clone();
                 let parts = BgParts {
@@ -688,6 +702,12 @@ impl RepoTab {
                     extra_refresh,
                 };
                 let bg = cx.background_spawn(async move {
+                    if let Some((fetch, stop, patience)) = fetch_in_flight
+                        && !super::auto_fetch::out_of_the_way(fetch, &stop, &waiting, patience)
+                            .await
+                    {
+                        return BgResult::failed(OpFailure::Cancelled, RefreshSet::empty());
+                    }
                     catch_panic(kind, || execute(&handle, parts, ctx, asker)).unwrap_or_else(
                         |text| BgResult::failed(OpFailure::Other(text), RefreshSet::ALL),
                     )
@@ -869,6 +889,12 @@ impl RepoTab {
         let stale_diff = matches!(&result, Err(f) if f.git_kind() == Some(GitErrorKind::StaleDiff));
         if stale_diff {
             refresh |= RefreshSet::STATUS;
+        }
+        if result.is_ok()
+            && matches!(kind, OpKind::Fetch | OpKind::Pull)
+            && let Some(fetch) = &self.auto_fetch
+        {
+            fetch.update(cx, |fetch, _| fetch.user_fetched());
         }
         self.reload(refresh, cx);
         self.emit(

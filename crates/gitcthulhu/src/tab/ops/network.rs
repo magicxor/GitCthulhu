@@ -154,6 +154,17 @@ fn fetch_failure_text(report: &FetchReport) -> Option<String> {
     }
 }
 
+/// What the tab's fetches ask of Git: pruning (Gitnuro parity) and Git's own tag handling.
+pub(crate) fn fetch_options(target: FetchTarget) -> FetchOptions {
+    FetchOptions {
+        target,
+        prune: Some(true),
+        tags: TagFetch::default(),
+        refspecs: Vec::new(),
+        write_fetch_head: true,
+    }
+}
+
 /// What a pull was asked to do; kept so a recovery flow can run it again.
 #[derive(Clone, Debug)]
 struct PullRequest {
@@ -192,16 +203,7 @@ impl RepoTab {
         cx: &mut Context<Self>,
     ) -> bool {
         let spec = OpSpec::new(OpKind::Fetch, move |env| {
-            git::network::fetch(
-                env.repo,
-                env.ctx,
-                &FetchOptions {
-                    target,
-                    prune: Some(true),
-                    tags: TagFetch::default(),
-                    refspecs: Vec::new(),
-                },
-            )
+            git::network::fetch(env.repo, env.ctx, &fetch_options(target))
         })
         .unguarded()
         .cancellable(Cancellable::Yes)

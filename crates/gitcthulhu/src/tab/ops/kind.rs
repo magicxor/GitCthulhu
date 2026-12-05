@@ -435,6 +435,27 @@ impl OpKind {
         }
     }
 
+    /// Whether the operation moves remote-tracking refs: it fetches, pushes or edits a remote. Such an operation
+    /// waits for a running background fetch (`tab::auto_fetch`) instead of running next to it: two git processes
+    /// that move the same remote-tracking ref fail each other with "cannot lock ref".
+    pub fn updates_remote_refs(self) -> bool {
+        use OpKind::*;
+        matches!(
+            self,
+            Fetch
+                | Pull
+                | Push
+                | DeleteRemoteBranch
+                | PushTag
+                | DeleteRemoteTag
+                // Checking out a pull request fetches its head.
+                | CheckoutRemoteBranch
+                | AddRemote
+                | UpdateRemote
+                | DeleteRemote
+        )
+    }
+
     /// The operation's name at the start of a sentence ("Merge stopped with conflicts").
     pub fn operation_name(self) -> &'static str {
         use OpKind::*;
@@ -475,5 +496,33 @@ mod tests {
             None,
             "applying undo settings shows no toast"
         );
+    }
+
+    #[test]
+    fn only_remote_operations_wait_for_the_background_fetch() {
+        for kind in [
+            OpKind::Fetch,
+            OpKind::Pull,
+            OpKind::Push,
+            OpKind::PushTag,
+            OpKind::DeleteRemote,
+        ] {
+            assert!(
+                kind.updates_remote_refs(),
+                "{kind:?} moves remote-tracking refs"
+            );
+        }
+        for kind in [
+            OpKind::StageFile,
+            OpKind::Commit,
+            OpKind::CheckoutBranch,
+            OpKind::Stash,
+            OpKind::Undo,
+        ] {
+            assert!(
+                !kind.updates_remote_refs(),
+                "{kind:?} is local: it never waits for the network"
+            );
+        }
     }
 }

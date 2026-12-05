@@ -493,6 +493,7 @@ mod terminal {
                         TabOptions {
                             watch: false,
                             prompter: PrompterMode::Refuse,
+                            auto_fetch: false,
                         },
                         window,
                         cx,

@@ -270,6 +270,7 @@ fn fetch_pull_push_against_bare_remote_with_hooks() {
                 prune: None,
                 tags: TagFetch::Default,
                 refspecs: vec![],
+                write_fetch_head: true,
             },
         )
         .expect("fetch works");

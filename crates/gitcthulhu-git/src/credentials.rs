@@ -109,6 +109,13 @@ impl Drop for Sensitive {
 pub trait CredentialPrompter: Send + Sync {
     /// Called on a blocking runtime thread; may block (e.g. waiting for a GUI modal). Never called on the UI thread.
     fn prompt(&self, request: &CredentialRequest) -> CredentialResponse;
+
+    /// Whether somebody can be asked at all. `false` (a [`NoPrompter`]) also keeps credential helpers that show
+    /// their own windows from doing so: the executor runs such a command with `GCM_INTERACTIVE=never`, so Git
+    /// Credential Manager fails instead of opening a sign-in window nobody asked for.
+    fn can_prompt(&self) -> bool {
+        true
+    }
 }
 
 /// A prompter that always cancels.
@@ -117,6 +124,10 @@ pub struct NoPrompter;
 impl CredentialPrompter for NoPrompter {
     fn prompt(&self, _: &CredentialRequest) -> CredentialResponse {
         CredentialResponse::Cancel
+    }
+
+    fn can_prompt(&self) -> bool {
+        false
     }
 }
 

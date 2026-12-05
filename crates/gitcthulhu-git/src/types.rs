@@ -2103,6 +2103,9 @@ pub struct FetchOptions {
     pub tags: TagFetch,
     /// Explicit refspecs.
     pub refspecs: Vec<String>,
+    /// `false` = `--no-write-fetch-head`: a fetch nobody asked for (the GUI's background fetch) must not replace the
+    /// `FETCH_HEAD` of the user's own last fetch.
+    pub write_fetch_head: bool,
 }
 
 /// Tag handling of a fetch.

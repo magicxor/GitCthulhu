@@ -87,13 +87,15 @@ pub struct ForgeController {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The window state the cadence reads; tests replace it through [`ActivityOverride`].
+/// The window state the cadences read; tests replace it through [`ActivityOverride`].
 #[derive(Clone)]
 pub struct ActivityOverride(pub std::rc::Rc<std::cell::Cell<bool>>);
 
 impl Global for ActivityOverride {}
 
-fn window_active(cx: &App) -> bool {
+/// Whether a window of the app is the active one now (the forge polling and the background fetch slow down while
+/// none is).
+pub(crate) fn window_active(cx: &App) -> bool {
     match cx.try_global::<ActivityOverride>() {
         Some(over) => over.0.get(),
         None => cx.active_window().is_some(),

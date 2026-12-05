@@ -993,6 +993,7 @@ fn a_panel_hiding_on_its_own_leaves_the_keys_where_they_are(cx: &mut TestAppCont
                     crate::tab::TabOptions {
                         watch: false,
                         prompter: crate::tab::PrompterMode::Refuse,
+                        auto_fetch: false,
                     },
                     window,
                     cx,

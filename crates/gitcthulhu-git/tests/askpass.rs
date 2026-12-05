@@ -518,6 +518,42 @@ fn askpass_used_for_mutations() {
     );
 }
 
+/// A command nobody can answer for (a `NoPrompter`) also tells Git Credential Manager not to open a window of its
+/// own; a command with a prompter leaves the helper alone.
+#[test]
+fn unattended_commands_keep_credential_helpers_quiet() {
+    use gitcthulhu_git::{
+        OpContext,
+        cli::{self, CommandKind, GitCommand},
+    };
+
+    let env = TestEnv::new();
+    let fixture = env.repo("repo");
+    let repo = fixture.open();
+    let helper_sees = |ctx: &OpContext| {
+        let cmd = GitCommand::new(&repo, CommandKind::Mutation).args([
+            "-c",
+            "alias.gcm=!echo \"gcm=$GCM_INTERACTIVE\"",
+            "gcm",
+        ]);
+        let out = cli::run(repo.runtime(), cmd, ctx).expect("git runs");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    assert_eq!(
+        helper_sees(&OpContext::silent(CancelToken::new())),
+        "gcm=never",
+        "what git starts for an unattended command must not interact"
+    );
+    // Whatever the environment of the test run says (a headless machine may set `never` itself) is passed on.
+    let inherited = std::env::var("GCM_INTERACTIVE").unwrap_or_default();
+    let prompter = Arc::new(support::TestPrompter::new([Some("alice")]));
+    assert_eq!(
+        helper_sees(&fixture.op_ctx(CancelToken::new(), prompter)),
+        format!("gcm={inherited}"),
+        "with somebody to ask, the helper's setting is left as it was"
+    );
+}
+
 #[test]
 fn reads_get_no_askpass_session() {
     use gitcthulhu_git::cli::{self, CommandKind};

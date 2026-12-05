@@ -52,6 +52,10 @@ fn settings_roundtrip_and_defaults() {
         !defaults.pull_with_rebase && defaults.push_with_lease,
         "remote action defaults"
     );
+    assert_eq!(
+        defaults.auto_fetch_minutes, 1,
+        "the background fetch runs every minute"
+    );
     assert!(
         defaults.verify_ssl && !defaults.ssh_ask_new_hosts,
         "security defaults"
@@ -105,6 +109,24 @@ fn settings_scale_is_clamped_on_load() {
         Settings::load_from(&path).into_value().scale,
         3.0,
         "scale above the largest choice is clamped"
+    );
+}
+
+#[test]
+fn settings_fetch_interval_is_clamped_on_load() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, br#"{"auto_fetch_minutes": 100000}"#).expect("write");
+    assert_eq!(
+        Settings::load_from(&path).into_value().auto_fetch_minutes,
+        AUTO_FETCH_MAX_MINUTES,
+        "an interval above the longest one is clamped"
+    );
+    std::fs::write(&path, br#"{"auto_fetch_minutes": 0}"#).expect("write");
+    assert_eq!(
+        Settings::load_from(&path).into_value().auto_fetch_minutes,
+        0,
+        "0 (off) is kept"
     );
 }
 

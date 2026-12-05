@@ -434,7 +434,31 @@ impl SettingsView {
 
     pub(super) fn remote_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = settings::get_or_default(cx);
+        let tokens = *cx.tokens();
         vec![
+            SettingRow::new("auto-fetch", "Fetch automatically")
+                .subtitle("Fetch all remotes in the background to see new commits. 0 turns it off")
+                .control(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(dp(8.))
+                        .child(
+                            div()
+                                .text_body2()
+                                .text_color(tokens.on_background_secondary)
+                                .child("every"),
+                        )
+                        .child(self.fields.auto_fetch.clone())
+                        .child(
+                            div()
+                                .text_body2()
+                                .text_color(tokens.on_background_secondary)
+                                .child("minutes"),
+                        ),
+                )
+                .into_any_element(),
             switch_row(
                 "pull-rebase",
                 "Pull with rebase as default",

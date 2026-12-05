@@ -2,10 +2,10 @@
 //!
 //! Rules: every test module starts with `use core::prelude::v1::test;`. GPUI's test dispatcher runs background tasks
 //! on the test thread, so nothing in a test may block on a channel that the UI must answer: fixture tabs use
-//! `TabOptions { watch: false, prompter: PrompterMode::Refuse }` (`NoPrompter` + `Asker::Auto(false)`; tests that
-//! need a "yes" use [`mount_fixture_with`]) and call `reload` explicitly. Kit click helpers dispatch without
-//! modifiers and without the middle button: use `input::click_with`. Unit tests never touch the user's directories:
-//! `paths` falls back to a per-process temp home under `cfg(test)`.
+//! `TabOptions { watch: false, prompter: PrompterMode::Refuse, auto_fetch: false }` (`NoPrompter` +
+//! `Asker::Auto(false)`; tests that need a "yes" use [`mount_fixture_with`]) and call `reload` explicitly. Kit click
+//! helpers dispatch without modifiers and without the middle button: use `input::click_with`. Unit tests never touch
+//! the user's directories: `paths` falls back to a per-process temp home under `cfg(test)`.
 
 // The harness serves the region packages; not every helper is used by this crate's own tests yet.
 #![allow(dead_code)]
@@ -160,6 +160,7 @@ pub fn mount_seeded(
                     TabOptions {
                         watch: false,
                         prompter: PrompterMode::Refuse,
+                        auto_fetch: false,
                     },
                     window,
                     cx,
@@ -237,6 +238,7 @@ pub fn mount_path_on(
                     TabOptions {
                         watch: false,
                         prompter: PrompterMode::Refuse,
+                        auto_fetch: false,
                     },
                     window,
                     cx,

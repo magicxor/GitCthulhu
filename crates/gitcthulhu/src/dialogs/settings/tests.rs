@@ -932,6 +932,38 @@ fn undo_rows_apply_to_open_tabs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn fetch_interval_takes_0_to_60_minutes(cx: &mut TestAppContext) {
+    let (handle, _) = open_settings(cx, DEFAULT_SIZE, Some(SettingsPage::RemoteActions));
+    let v = view(cx);
+    let minutes = cx.update(|cx| v.read(cx).fields.auto_fetch.clone());
+    assert_eq!(
+        cx.update(|cx| minutes.read(cx).text(cx).to_string()),
+        "1",
+        "the field shows the default"
+    );
+    set_number(cx, handle, &minutes, "15");
+    assert_eq!(settings_of(cx).auto_fetch_minutes, 15);
+    set_number(cx, handle, &minutes, "0");
+    assert_eq!(
+        settings_of(cx).auto_fetch_minutes,
+        0,
+        "0 turns the background fetch off"
+    );
+    set_number(cx, handle, &minutes, "61");
+    assert_eq!(
+        settings_of(cx).auto_fetch_minutes,
+        0,
+        "more than an hour is not taken"
+    );
+    assert!(
+        cx.update(|cx| minutes.read(cx).is_flashing()),
+        "and the border flashes"
+    );
+    set_number(cx, handle, &minutes, "60");
+    assert_eq!(settings_of(cx).auto_fetch_minutes, 60);
+}
+
+#[gpui_kit::test]
 fn number_fields_take_digits_only_and_flash_on_invalid_input(cx: &mut TestAppContext) {
     let (handle, _) = open_settings(cx, DEFAULT_SIZE, Some(SettingsPage::Environment));
     let v = view(cx);

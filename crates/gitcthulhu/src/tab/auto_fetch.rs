@@ -8,8 +8,8 @@
 //!
 //! The fetch is not an operation of a tab (`run_op`): local operations run next to it as they run next to a
 //! `git fetch` in a terminal. Operations that move remote-tracking refs themselves
-//! ([`OpKind::updates_remote_refs`](super::ops::OpKind::updates_remote_refs)) wait for it to end, and it does not
-//! start while a tab of the repository runs an operation.
+//! ([`OpKind::updates_remote_refs`](super::ops::OpKind::updates_remote_refs)) wait for it to end, for at most
+//! [`OPERATION_WAITS`] before they stop it, and it does not start while a tab of the repository runs an operation.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -35,6 +35,8 @@ pub const FIRST_TICK: Duration = Duration::from_secs(3);
 pub const INACTIVE_EVERY: u32 = 5;
 /// A fetch that keeps failing (offline, credentials needed) waits at most this many times longer.
 pub const MAX_BACKOFF: u32 = 8;
+/// How long an operation waits for a running background fetch before it stops it.
+pub const OPERATION_WAITS: Duration = Duration::from_secs(10);
 
 /// When the next background fetch is due. Counts ticks, so the cadence is tested without a clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,7 +103,7 @@ pub(crate) enum Ended {
     Fetched { refresh: RefreshSet },
     /// No remote answered.
     Failed(String),
-    /// The last tab of the repository was closed.
+    /// It was stopped: the last tab of the repository was closed, or an operation would not wait any longer.
     Cancelled,
 }
 
@@ -158,20 +160,36 @@ pub(crate) fn attach(
     Some(fetch)
 }
 
-/// Waits for the background fetch `fetch` to end. `false` when `cancel` fired first: the operation that waits was
-/// cancelled and must not start.
-pub(crate) async fn ended_before_cancel(fetch: impl Future + Unpin, cancel: &CancelToken) -> bool {
-    let cancelled = std::pin::pin!(cancel.cancelled());
+/// Gets the background fetch `fetch` out of the way of an operation that moves the same refs: waits for it to end
+/// and, once `patience` is over, stops it through `stop` and waits until it is gone. A fetch that stalls or
+/// downloads for minutes must not hold up what the user started, least of all an operation that cannot be
+/// cancelled. `false` when `cancel` fired first: the waiting operation was cancelled and must not start.
+pub(crate) async fn out_of_the_way(
+    mut fetch: impl Future + Unpin,
+    stop: &CancelToken,
+    cancel: &CancelToken,
+    patience: impl Future + Unpin,
+) -> bool {
+    let mut cancelled = std::pin::pin!(cancel.cancelled());
+    match select(select(&mut fetch, &mut cancelled), patience).await {
+        Either::Left((Either::Left(_), _)) => return true,
+        Either::Left((Either::Right(_), _)) => return false,
+        Either::Right(_) => {}
+    }
+    stop.cancel();
     matches!(select(fetch, cancelled).await, Either::Left(_))
 }
 
 impl AutoFetch {
-    /// The fetch in flight, if any.
-    pub(crate) fn running(&self) -> Option<Running> {
-        self.running.as_ref().map(|(_, fetch, _)| fetch.clone())
+    /// The fetch in flight, if any, and the token that stops it.
+    pub(crate) fn running(&self) -> Option<(Running, CancelToken)> {
+        self.running
+            .as_ref()
+            .map(|(stop, fetch, _)| (fetch.clone(), stop.clone()))
     }
 
     /// When the next fetch is due.
+    #[cfg(test)]
     pub(crate) fn cadence(&self) -> &Cadence {
         &self.cadence
     }

@@ -2,6 +2,7 @@ use core::prelude::v1::test;
 
 use futures::channel::oneshot;
 use futures::executor::block_on;
+use futures::future::{pending, ready};
 
 use super::*;
 
@@ -106,19 +107,39 @@ fn failures_back_off_up_to_the_cap() {
 
 #[test]
 fn an_operation_waits_for_the_fetch_or_for_its_own_cancel() {
-    let cancel = CancelToken::new();
+    let (stop, cancel) = (CancelToken::new(), CancelToken::new());
     let (ended, fetch) = oneshot::channel::<()>();
     ended.send(()).expect("the receiver is alive");
     assert!(
-        block_on(ended_before_cancel(fetch, &cancel)),
+        block_on(out_of_the_way(fetch, &stop, &cancel, pending::<()>())),
         "the fetch ended: the operation starts"
     );
+    assert!(!stop.is_cancelled(), "a fetch that ended is not stopped");
 
-    // The sender stays alive: this fetch never ends.
+    // The sender stays alive: this fetch does not end.
     let (_running, fetch) = oneshot::channel::<()>();
     cancel.cancel();
     assert!(
-        !block_on(ended_before_cancel(fetch, &cancel)),
+        !block_on(out_of_the_way(fetch, &stop, &cancel, pending::<()>())),
         "cancelled while waiting: the operation does not start"
+    );
+    assert!(
+        !stop.is_cancelled(),
+        "and the background fetch it waited for goes on"
+    );
+}
+
+#[test]
+fn an_operation_stops_a_fetch_that_outlasts_its_patience() {
+    let (stop, cancel) = (CancelToken::new(), CancelToken::new());
+    // A fetch that never ends by itself (a stalled connection): it is over only once it was stopped.
+    let stalled = Box::pin(stop.cancelled());
+    assert!(
+        block_on(out_of_the_way(stalled, &stop, &cancel, ready(()))),
+        "the operation starts once the stopped fetch is gone"
+    );
+    assert!(
+        stop.is_cancelled(),
+        "the fetch was stopped when the patience was over"
     );
 }

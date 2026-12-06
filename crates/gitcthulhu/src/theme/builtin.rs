@@ -6,9 +6,10 @@
 //! Gitnuro's layout, so the other applications' colours are mapped onto it by role, not by name.
 //!
 //! The GitHub and GitKraken themes hold the WCAG 2.1 contrast floors that `tests.rs` checks: 4.5:1 for a label
-//! on its button, a link and the terminal's text, 3:1 for a status icon, a graph line and a chip. Where one of the
-//! original colours is below its floor it is moved along the OKLCH lightness axis, the hue kept, to the nearest
-//! lightness that reaches it; the comments name these colours and the originals.
+//! on its button, a link, the terminal's text and the code of a diff on each of its grounds (context, changed line,
+//! changed word), 3:1 for a status icon, a graph line and a chip. Where one of the original colours is below its
+//! floor it is moved along the OKLCH lightness axis, the hue kept, to the nearest lightness that reaches it; the
+//! comments name these colours and the originals.
 
 use std::sync::Arc;
 
@@ -87,7 +88,8 @@ pub const LIGHT_ARGB: Argb = &[
 /// github.com's light theme. The Primer property each value comes from, where the name does not say it: the accent
 /// (`primary`), the attention emphasis (`secondary`), the attention and severe text colours (`modifiedFile`,
 /// `conflictingFile`), `bgColor-inset` (`surface`), the diff's hunk line (`secondarySurface`), `diffBlob-*` (the
-/// diff) and `prettylights-syntax-*` (keyword, entity, comment).
+/// diff) and `prettylights-syntax-*` (keyword, entity, comment). Darkened for the changed words of a diff: the
+/// keyword red `CF222E` and the comment grey `59636E`.
 pub const GITHUB_LIGHT_ARGB: Argb = &[
     ("primary", 0xFF0969DA),
     ("primaryVariant", 0xFF0969DA),
@@ -114,13 +116,14 @@ pub const GITHUB_LIGHT_ARGB: Argb = &[
     ("diffContentAdded", 0xFFACEEBB),
     ("diffLineRemoved", 0xFFFFEBE9),
     ("diffContentRemoved", 0xFFFFCECB),
-    ("diffKeyword", 0xFFCF222E),
+    ("diffKeyword", 0xFFC00421),
     ("diffAnnotation", 0xFF6639BA),
-    ("diffComment", 0xFF59636E),
+    ("diffComment", 0xFF57606B),
 ];
 
 /// github.com's dark theme, mapped like [`GITHUB_LIGHT_ARGB`]. GitHub's translucent hunk and diff line colours are
 /// given as they look over `background`, because a split diff draws the line colours over `secondarySurface`.
+/// Lightened for the changed words of a diff: the keyword `FF7B72`, the entity `D2A8FF` and the comment `9198A1`.
 pub const GITHUB_DARK_ARGB: Argb = &[
     ("primary", 0xFF1F6FEB),
     ("primaryVariant", 0xFF4493F8),
@@ -147,16 +150,17 @@ pub const GITHUB_DARK_ARGB: Argb = &[
     ("diffContentAdded", 0x662EA043),
     ("diffLineRemoved", 0xFF24171C),
     ("diffContentRemoved", 0x66F85149),
-    ("diffKeyword", 0xFFFF7B72),
-    ("diffAnnotation", 0xFFD2A8FF),
-    ("diffComment", 0xFF9198A1),
+    ("diffKeyword", 0xFFFFA59C),
+    ("diffAnnotation", 0xFFD4ACFF),
+    ("diffComment", 0xFFB6BEC7),
 ];
 
 /// GitKraken's light theme: the app background, the panel backgrounds as surfaces, its text at 100 % and 75 %, the
 /// "checked out" green as the selection and the editor's (Visual Studio light) syntax colours. `secondarySurface`
 /// is its third panel level like `tertiarySurface`: the second one (`FAFAFA`) does not show on the background.
 /// Darkened for contrast: `primary` (GitKraken's blue `4D88FF` under a white label), `modifiedFile` (its orange
-/// `DE9B43`) and `conflictingFile` (its yellow `F2CA33`).
+/// `DE9B43`), `conflictingFile` (its yellow `F2CA33`) and, for the changed lines and words of a diff, the editor's
+/// type colour `2B91AF` and comment green `008000`.
 pub const GITKRAKEN_LIGHT_ARGB: Argb = &[
     ("primary", 0xFF3870E5),
     ("primaryVariant", 0xFF616161),
@@ -184,14 +188,16 @@ pub const GITKRAKEN_LIGHT_ARGB: Argb = &[
     ("diffLineRemoved", 0xFFEEDADA),
     ("diffContentRemoved", 0xFFE0B9B7),
     ("diffKeyword", 0xFF0000FF),
-    ("diffAnnotation", 0xFF2B91AF),
-    ("diffComment", 0xFF008000),
+    ("diffAnnotation", 0xFF00576D),
+    ("diffComment", 0xFF005E00),
 ];
 
 /// GitKraken's dark theme, mapped like [`GITKRAKEN_LIGHT_ARGB`] (the syntax colours are Visual Studio dark's).
 /// `primary` is the green of its Stage and Commit buttons at their hover strength (60 % over the panel): the 20 %
 /// they rest at is the selection's colour, and does not carry a radio button or the text selection. `error` is
 /// GitKraken's red `D9413D` darkened for the white label of an Unstage button; `deletedFile` is that red itself.
+/// Lightened for the changed lines and words of a diff: the editor's keyword blue `569CD6` and comment green
+/// `6A9955`.
 pub const GITKRAKEN_DARK_ARGB: Argb = &[
     ("primary", 0xFF477F4B),
     ("primaryVariant", 0xFFAAABAF),
@@ -218,9 +224,9 @@ pub const GITKRAKEN_DARK_ARGB: Argb = &[
     ("diffContentAdded", 0xFF3A4E38),
     ("diffLineRemoved", 0xFF362628),
     ("diffContentRemoved", 0xFF522E2D),
-    ("diffKeyword", 0xFF569CD6),
+    ("diffKeyword", 0xFF78BEFA),
     ("diffAnnotation", 0xFFD7BA7D),
-    ("diffComment", 0xFF6A9955),
+    ("diffComment", 0xFF94C57E),
 ];
 
 /// Gitnuro's lane colours (08 §0.1 / §2.9): blue, red, blue grey, deep orange, green, pink.

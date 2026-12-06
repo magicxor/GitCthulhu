@@ -157,14 +157,61 @@ fn hue(color: Hsla) -> f32 {
     color.h * 360.
 }
 
+/// The themes this project maps from another application's colours and holds to every contrast floor.
+const MAPPED: [ThemeKind; 4] = [
+    ThemeKind::GitHubLight,
+    ThemeKind::GitHubDark,
+    ThemeKind::GitKrakenLight,
+    ThemeKind::GitKrakenDark,
+];
+
+/// `top` as it looks drawn over the opaque `ground`.
+fn over(top: Hsla, ground: Hsla) -> Hsla {
+    let (t, g) = (Rgba::from(top), Rgba::from(ground));
+    let mix = |t: f32, g: f32| t * top.a + g * (1. - top.a);
+    Hsla::from(Rgba {
+        r: mix(t.r, g.r),
+        g: mix(t.g, g.g),
+        b: mix(t.b, g.b),
+        a: 1.,
+    })
+}
+
+#[test]
+fn mapped_themes_show_code_on_every_ground_of_a_diff() {
+    for kind in MAPPED {
+        let name = kind.label();
+        let t = builtin::tokens(kind).expect("a built-in theme");
+        // A changed line is drawn over the background, a changed word over its line.
+        let added = over(t.diff_line_added, t.background);
+        let removed = over(t.diff_line_removed, t.background);
+        let grounds = [
+            (t.background, "a context line"),
+            (added, "an added line"),
+            (removed, "a removed line"),
+            (over(t.diff_content_added, added), "an added word"),
+            (over(t.diff_content_removed, removed), "a removed word"),
+        ];
+        for (text, token) in [
+            (t.on_background, "plain code"),
+            (t.diff_keyword, "a keyword"),
+            (t.diff_annotation, "an annotation"),
+            (t.diff_comment, "a comment"),
+        ] {
+            for (ground, what) in grounds {
+                let ratio = contrast(text, ground);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {token} on {what} has contrast {ratio:.2}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn mapped_themes_bring_their_own_terminal_colours() {
-    for kind in [
-        ThemeKind::GitHubLight,
-        ThemeKind::GitHubDark,
-        ThemeKind::GitKrakenLight,
-        ThemeKind::GitKrakenDark,
-    ] {
+    for kind in MAPPED {
         let name = kind.label();
         let t = builtin::tokens(kind).expect("a built-in theme");
         let ansi = builtin::palette(kind, &t).ansi;

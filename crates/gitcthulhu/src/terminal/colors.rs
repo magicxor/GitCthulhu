@@ -15,8 +15,7 @@ pub(super) struct TerminalColors {
 }
 
 impl TerminalColors {
-    /// The colours of the theme with `tokens` and `palette` (which has the ANSI blue and magenta that Gitnuro's
-    /// tokens lack).
+    /// The colours of the theme with `tokens` (ground, text, selection) and `palette` (the six ANSI hues).
     pub fn of(tokens: &Tokens, palette: &Palette) -> Self {
         let ground = tokens.background;
         let flat = |color: Hsla| over(color, ground);
@@ -28,15 +27,7 @@ impl TerminalColors {
         } else {
             rgb(flat(tokens.background_selected))
         };
-        let accents = [
-            flat(tokens.error),
-            flat(tokens.add_file),
-            flat(tokens.conflicting_file),
-            flat(palette.ansi_blue),
-            flat(palette.ansi_magenta),
-            flat(tokens.diff_keyword),
-        ]
-        .map(rgb);
+        let accents = palette.ansi.map(|color| rgb(flat(color)));
         let normal = std::iter::once(black)
             .chain(accents)
             .chain(std::iter::once(secondary));

@@ -222,17 +222,15 @@ impl std::fmt::Display for CustomThemeError {
 
 impl std::error::Error for CustomThemeError {}
 
-/// The colours of a theme that Gitnuro's tokens have no key for. A custom theme takes the Dark theme's.
+/// The colours of a theme that Gitnuro's tokens have no key for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     /// Commit-graph lane colours (08 §0.1), never empty; a graph with more lanes repeats them.
     pub lanes: Arc<[Hsla]>,
     /// Remote branch chip colour (08 §2.12).
     pub remote_chip: Hsla,
-    /// The terminal's ANSI blue.
-    pub ansi_blue: Hsla,
-    /// The terminal's ANSI magenta.
-    pub ansi_magenta: Hsla,
+    /// The terminal's ANSI red, green, yellow, blue, magenta and cyan, in the order of SGR 31 to 36.
+    pub ansi: [Hsla; 6],
 }
 
 impl Palette {
@@ -347,7 +345,7 @@ fn install(
         kind,
         requested,
         tokens,
-        palette: builtin::palette(kind),
+        palette: builtin::palette(kind, &tokens),
         scale,
         custom_json: if requested == ThemeKind::Custom {
             custom_json.to_owned()

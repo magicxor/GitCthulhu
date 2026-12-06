@@ -4,6 +4,15 @@
 //! github.com (the Primer custom properties of its `light` and `dark` themes), the GitKraken themes those of
 //! GitKraken's default themes (`themes/dark.jsonc-default`, `themes/light.jsonc-default`). What each token paints is
 //! Gitnuro's layout, so the other applications' colours are mapped onto it by role, not by name.
+//!
+//! The GitHub and GitKraken themes hold the WCAG 2.1 contrast floors that `tests.rs` checks: 4.5:1 for a label
+//! on its button, a link and the terminal's text, 3:1 for a status icon, a graph line and a chip. Where one of the
+//! original colours is below its floor it is moved along the OKLCH lightness axis, the hue kept, to the nearest
+//! lightness that reaches it; the comments name these colours and the originals.
+
+use std::sync::Arc;
+
+use gpui_kit::Hsla;
 
 use super::{Palette, ThemeKind, Tokens, argb_to_hsla};
 
@@ -146,8 +155,10 @@ pub const GITHUB_DARK_ARGB: Argb = &[
 /// GitKraken's light theme: the app background, the panel backgrounds as surfaces, its text at 100 % and 75 %, the
 /// "checked out" green as the selection and the editor's (Visual Studio light) syntax colours. `secondarySurface`
 /// is its third panel level like `tertiarySurface`: the second one (`FAFAFA`) does not show on the background.
+/// Darkened for contrast: `primary` (GitKraken's blue `4D88FF` under a white label), `modifiedFile` (its orange
+/// `DE9B43`) and `conflictingFile` (its yellow `F2CA33`).
 pub const GITKRAKEN_LIGHT_ARGB: Argb = &[
-    ("primary", 0xFF4D88FF),
+    ("primary", 0xFF3870E5),
     ("primaryVariant", 0xFF616161),
     ("onPrimary", 0xFFFFFFFF),
     ("secondary", 0xFF7600F6),
@@ -163,8 +174,8 @@ pub const GITKRAKEN_LIGHT_ARGB: Argb = &[
     ("tertiarySurface", 0xFFF0F0F0),
     ("addFile", 0xFF00A857),
     ("deletedFile", 0xFF9F1A16),
-    ("modifiedFile", 0xFFDE9B43),
-    ("conflictingFile", 0xFFF2CA33),
+    ("modifiedFile", 0xFFC68427),
+    ("conflictingFile", 0xFFAF8F00),
     ("dialogOverlay", 0x99C8C8C8),
     ("normalScrollbar", 0x26000000),
     ("hoverScrollbar", 0x66000000),
@@ -179,7 +190,8 @@ pub const GITKRAKEN_LIGHT_ARGB: Argb = &[
 
 /// GitKraken's dark theme, mapped like [`GITKRAKEN_LIGHT_ARGB`] (the syntax colours are Visual Studio dark's).
 /// `primary` is the green of its Stage and Commit buttons at their hover strength (60 % over the panel): the 20 %
-/// they rest at is the selection's colour, and does not carry a radio button, a link or the text selection.
+/// they rest at is the selection's colour, and does not carry a radio button or the text selection. `error` is
+/// GitKraken's red `D9413D` darkened for the white label of an Unstage button; `deletedFile` is that red itself.
 pub const GITKRAKEN_DARK_ARGB: Argb = &[
     ("primary", 0xFF477F4B),
     ("primaryVariant", 0xFFAAABAF),
@@ -188,7 +200,7 @@ pub const GITKRAKEN_DARK_ARGB: Argb = &[
     ("onSecondary", 0xFF000000),
     ("onBackground", 0xFFFFFFFF),
     ("onBackgroundSecondary", 0xFFC6C7C8),
-    ("error", 0xFFD9413D),
+    ("error", 0xFFD63E3B),
     ("onError", 0xFFFFFFFF),
     ("background", 0xFF1C1E23),
     ("backgroundSelected", 0xFF405440),
@@ -226,9 +238,17 @@ const GITHUB_DARK_LANES: &[u32] = &[
     0xFF4DA0FF, 0xFFF27D83, 0xFF92A1B5, 0xFFED8326, 0xFF41B445, 0xFFE57BB2,
 ];
 
-/// GitKraken's `graph-color-0` to `graph-color-9`, the same in its light and dark themes.
-const GITKRAKEN_LANES: &[u32] = &[
-    0xFF15A0BF, 0xFF0669F7, 0xFF8E00C2, 0xFFC517B6, 0xFFD90171, 0xFFCD0101, 0xFFF25D2E, 0xFFF2CA33,
+/// GitKraken's `graph-color-0` to `graph-color-9` for a light background: its yellow `F2CA33`, green `7BD938` and
+/// teal `2ECE9D` (lanes 7 to 9) are darkened, the others are its own.
+const GITKRAKEN_LIGHT_LANES: &[u32] = &[
+    0xFF15A0BF, 0xFF0669F7, 0xFF8E00C2, 0xFFC517B6, 0xFFD90171, 0xFFCD0101, 0xFFF25D2E, 0xFFAF8F00,
+    0xFF53A500, 0xFF00A67C,
+];
+
+/// GitKraken's `graph-color-0` to `graph-color-9` for a dark background: its purple `8E00C2` and red `CD0101`
+/// (lanes 2 and 5) are lightened, the others are its own.
+const GITKRAKEN_DARK_LANES: &[u32] = &[
+    0xFF15A0BF, 0xFF0669F7, 0xFFA12AD6, 0xFFC517B6, 0xFFD90171, 0xFFD2100A, 0xFFF25D2E, 0xFFF2CA33,
     0xFF7BD938, 0xFF2ECE9D,
 ];
 
@@ -256,24 +276,63 @@ pub fn tokens(kind: ThemeKind) -> Option<Tokens> {
     Some(Tokens::from_argb(table, is_light))
 }
 
-/// The palette of the theme `kind`. Gitnuro's serves its Dark and Light themes and a custom theme, whose JSON has
-/// no keys for these colours.
-pub fn palette(kind: ThemeKind) -> Palette {
-    // Lanes, remote chip (08 §2.12), ANSI blue, ANSI magenta.
-    let (lanes, remote_chip, ansi_blue, ansi_magenta) = match kind {
-        // Gitnuro has no terminal: the blue and the pink lane stand in.
-        ThemeKind::Dark | ThemeKind::Light | ThemeKind::Custom => {
-            (GITNURO_LANES, 0xFFBD9B46, 0xFF42A5F5, 0xFFEC407A)
-        }
-        ThemeKind::GitHubLight => (GITHUB_LIGHT_LANES, 0xFFB88700, 0xFF0969DA, 0xFF8250DF),
-        ThemeKind::GitHubDark => (GITHUB_DARK_LANES, 0xFFD3910D, 0xFF58A6FF, 0xFFBE8FFF),
-        ThemeKind::GitKrakenLight => (GITKRAKEN_LANES, 0xFFDE9B43, 0xFF2472C8, 0xFFBC3FBC),
-        ThemeKind::GitKrakenDark => (GITKRAKEN_LANES, 0xFFDE9B43, 0xFF4A98EE, 0xFFE063E0),
+/// The palette of the theme `kind` with `tokens`. Gitnuro's serves its Dark and Light themes and a custom theme,
+/// whose JSON has no keys for these colours.
+pub fn palette(kind: ThemeKind, tokens: &Tokens) -> Palette {
+    // Lanes, remote chip (08 §2.12) and the ANSI colours; `None`: Gitnuro's stand-ins below.
+    let (lanes, remote_chip, ansi): (_, _, Option<[u32; 6]>) = match kind {
+        ThemeKind::Dark | ThemeKind::Light | ThemeKind::Custom => (GITNURO_LANES, 0xFFBD9B46, None),
+        // Primer's `color-ansi-*`.
+        ThemeKind::GitHubLight => (
+            GITHUB_LIGHT_LANES,
+            0xFFB88700,
+            Some([
+                0xFFCF222E, 0xFF116329, 0xFF4D2D00, 0xFF0969DA, 0xFF8250DF, 0xFF1B7C83,
+            ]),
+        ),
+        ThemeKind::GitHubDark => (
+            GITHUB_DARK_LANES,
+            0xFFD3910D,
+            Some([
+                0xFFFF7B72, 0xFF3FB950, 0xFFD29922, 0xFF58A6FF, 0xFFBE8FFF, 0xFF39C5CF,
+            ]),
+        ),
+        // GitKraken's `terminal__*`; over the light background its green `0F8845`, magenta `BC3FBC` and cyan
+        // `0295BA` are darkened, and so is the orange `DE9B43` of the remote chip.
+        ThemeKind::GitKrakenLight => (
+            GITKRAKEN_LIGHT_LANES,
+            0xFFC68427,
+            Some([
+                0xFFCD3131, 0xFF0B8644, 0xFF785209, 0xFF2472C8, 0xFFBA3DBA, 0xFF007E9E,
+            ]),
+        ),
+        ThemeKind::GitKrakenDark => (
+            GITKRAKEN_DARK_LANES,
+            0xFFDE9B43,
+            Some([
+                0xFFF24A4A, 0xFF0DBC79, 0xFFE5E510, 0xFF4A98EE, 0xFFE063E0, 0xFF11A8CD,
+            ]),
+        ),
     };
+    let lanes: Arc<[Hsla]> = lanes.iter().copied().map(argb_to_hsla).collect();
+    // Gitnuro has no terminal: its error, added-file, conflict and keyword colours and its blue and pink lanes
+    // stand in for the ANSI colours.
+    let ansi = ansi.map_or_else(
+        || {
+            [
+                tokens.error,
+                tokens.add_file,
+                tokens.conflicting_file,
+                lanes[0],
+                lanes[5],
+                tokens.diff_keyword,
+            ]
+        },
+        |ansi| ansi.map(argb_to_hsla),
+    );
     Palette {
-        lanes: lanes.iter().copied().map(argb_to_hsla).collect(),
+        lanes,
         remote_chip: argb_to_hsla(remote_chip),
-        ansi_blue: argb_to_hsla(ansi_blue),
-        ansi_magenta: argb_to_hsla(ansi_magenta),
+        ansi,
     }
 }

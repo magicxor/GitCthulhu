@@ -3,6 +3,9 @@
 /release/
 generated-archives/
 generated-do-not-edit/
+# gix-testtools holds `<fixture>.lock` in the crate directory while it builds a fixture; a killed test run
+# leaves it behind, and a committed one makes every test of that fixture wait six minutes and fail.
+/crates/*/*.lock
 
 # editors
 .idea

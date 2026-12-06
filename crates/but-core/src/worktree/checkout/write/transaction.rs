@@ -1084,7 +1084,10 @@ mod tests {
         writes: &[(&str, &str)],
     ) -> anyhow::Result<(tempfile::TempDir, gix::Repository, super::Staged)> {
         let tmp = tempfile::tempdir()?;
-        let repo = gix::init(tmp.path())?;
+        gix::init(tmp.path())?;
+        // Without the machine's configuration: Git for Windows installs with `core.autocrlf=true`,
+        // which would have the files written with "\r\n".
+        let repo = but_testsupport::open_repo(tmp.path())?;
         let mut plain = gix::index::State::new(repo.object_hash());
         for (rela_path, content) in writes {
             let id = repo.write_blob(content)?.detach();

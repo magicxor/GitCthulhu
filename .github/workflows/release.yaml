@@ -149,9 +149,12 @@ jobs:
           # The transport errors of Zig's package fetch (lib/compiler/Maker/Fetch.zig in Zig 0.17); a read that
           # breaks off mid-stream surfaces as ReadFailed while unpacking.
           zig_download='build\.zig\.zon:[0-9]+:[0-9]+: error: (server connection failed|HTTP request failed|HTTP response read failure|invalid HTTP response|bad HTTP response code: .(5[0-9][0-9]|429) |unable to (discover remote git server capabilities|list refs|create fetch stream)|unable to (unpack tarball to temporary directory|decompress tarball|unpack git files): ReadFailed)'
-          # A failed clone or checkout of Ghostty counts only together with one of Git's transport errors.
+          # A failed clone or checkout of Ghostty counts only together with one of Git's transport errors. One of
+          # them is GitHub answering an anonymous request for the public repository with 401 at times: Git then
+          # asks for a user name and, without a terminal, fails with "could not read Username for
+          # 'https://github.com'". A repository that is gone answers the same, so that fails on the third attempt.
           git_step='git (clone ghostty|checkout ghostty commit) failed'
-          git_download='fatal: unable to access|RPC failed|early EOF|the remote end hung up unexpectedly|could not fetch [0-9a-f]+ from promisor remote'
+          git_download='fatal: unable to access|RPC failed|early EOF|the remote end hung up unexpectedly|could not fetch [0-9a-f]+ from promisor remote|could not read Username for .https://github\.com.'
           download_failed() {
             grep -Eq "${zig_download}" "${log}" || { grep -Eq "${git_step}" "${log}" && grep -Eq "${git_download}" "${log}"; }
           }

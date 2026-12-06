@@ -1,0 +1,104 @@
+# Every built-in theme on the "rich" fixture, 1280x720: the log with a selected commit, the uncommitted changes
+# with a unified diff, and the Settings dialog. Compare the GitHub themes with github.com and the GitKraken themes
+# with GitKraken.
+resize 1280x720
+open repository rich
+wait idle
+set theme dark
+select log row 2
+wait idle
+shot theme-dark-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-dark-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-dark-3-settings
+close dialog
+wait idle
+set theme light
+select log row 2
+wait idle
+shot theme-light-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-light-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-light-3-settings
+close dialog
+wait idle
+set theme github-dark
+select log row 2
+wait idle
+shot theme-github-dark-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-github-dark-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-github-dark-3-settings
+close dialog
+wait idle
+set theme github-light
+select log row 2
+wait idle
+shot theme-github-light-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-github-light-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-github-light-3-settings
+close dialog
+wait idle
+set theme gitkraken-dark
+select log row 2
+wait idle
+shot theme-gitkraken-dark-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-gitkraken-dark-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-gitkraken-dark-3-settings
+close dialog
+wait idle
+set theme gitkraken-light
+select log row 2
+wait idle
+shot theme-gitkraken-light-1-log
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+shot theme-gitkraken-light-2-diff
+clear file selection
+open dialog settings
+assert dialog open
+wait idle
+shot theme-gitkraken-light-3-settings
+close dialog
+wait idle
+set theme dark
+assert no error

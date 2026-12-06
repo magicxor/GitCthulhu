@@ -41,6 +41,261 @@ fn builtin_tables_match_the_gitnuro_values() {
 }
 
 #[test]
+fn builtin_tables_define_every_token() {
+    let keys = |table: &[(&'static str, u32)]| table.iter().map(|(k, _)| *k).collect::<Vec<_>>();
+    for table in [
+        builtin::LIGHT_ARGB,
+        builtin::GITHUB_LIGHT_ARGB,
+        builtin::GITHUB_DARK_ARGB,
+        builtin::GITKRAKEN_LIGHT_ARGB,
+        builtin::GITKRAKEN_DARK_ARGB,
+    ] {
+        assert_eq!(
+            keys(table),
+            keys(builtin::DARK_ARGB),
+            "a key missing from a table would silently take the Dark value"
+        );
+    }
+}
+
+/// WCAG relative luminance of an opaque colour.
+fn luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+}
+
+/// WCAG contrast ratio of two opaque colours.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn builtin_themes_read_on_their_grounds() {
+    for kind in ThemeKind::ALL {
+        let Some(t) = builtin::tokens(kind) else {
+            assert_eq!(kind, ThemeKind::Custom, "only Custom has no table");
+            continue;
+        };
+        let name = kind.label();
+        assert_eq!(
+            t.is_light,
+            luminance(t.background) > 0.5,
+            "{name}: the scheme follows the background"
+        );
+        for (text, ground, least, what) in [
+            (t.on_background, t.background, 7., "text on the background"),
+            (t.on_background, t.surface, 7., "text on the surface"),
+            (
+                t.on_background_secondary,
+                t.background,
+                4.5,
+                "secondary text",
+            ),
+            (t.on_primary, t.primary, 4.5, "a primary button's label"),
+            (t.on_primary, t.error, 4.5, "an Unstage button's label"),
+            (t.on_error, t.error, 4.5, "an error button's label"),
+            (t.on_secondary, t.secondary, 4.5, "a warning toast's icon"),
+            (t.primary_variant, t.surface, 4.5, "a link in a dialog"),
+            (t.primary_variant, t.background, 4.5, "a link in a list"),
+        ] {
+            let ratio = contrast(text, ground);
+            assert!(ratio >= least, "{name}: {what} has contrast {ratio:.2}");
+        }
+        assert_ne!(
+            t.primary, t.background_selected,
+            "{name}: a Stage button shows on a selected row"
+        );
+    }
+}
+
+#[test]
+fn builtin_themes_show_their_icons_and_their_graph() {
+    for kind in ThemeKind::ALL {
+        // Gitnuro's Light theme is its values verbatim (07 §13.1): its conflict icon, three of its lanes and its
+        // remote chip are below 3:1 on the white background.
+        if kind == ThemeKind::Light {
+            continue;
+        }
+        let Some(t) = builtin::tokens(kind) else {
+            continue;
+        };
+        let name = kind.label();
+        let palette = builtin::palette(kind, &t);
+        let mut graphics = vec![
+            (t.add_file, "the added icon".to_owned()),
+            (t.deleted_file, "the deleted icon".to_owned()),
+            (t.modified_file, "the modified icon".to_owned()),
+            (t.conflicting_file, "the conflict icon".to_owned()),
+            // The cloud icon of a remote chip is drawn in the background's colour on it.
+            (palette.remote_chip, "the remote chip".to_owned()),
+        ];
+        // A lane's line, and the branch or tag icon drawn in the background's colour on it.
+        graphics.extend(
+            palette
+                .lanes
+                .iter()
+                .enumerate()
+                .map(|(lane, color)| (*color, format!("lane {lane}"))),
+        );
+        for (color, what) in graphics {
+            let ratio = contrast(color, t.background);
+            assert!(ratio >= 3., "{name}: {what} has contrast {ratio:.2}");
+        }
+    }
+}
+
+/// The hue of `color` in degrees.
+fn hue(color: Hsla) -> f32 {
+    color.h * 360.
+}
+
+/// The themes this project maps from another application's colours and holds to every contrast floor.
+const MAPPED: [ThemeKind; 4] = [
+    ThemeKind::GitHubLight,
+    ThemeKind::GitHubDark,
+    ThemeKind::GitKrakenLight,
+    ThemeKind::GitKrakenDark,
+];
+
+/// `top` as it looks drawn over the opaque `ground`.
+fn over(top: Hsla, ground: Hsla) -> Hsla {
+    let (t, g) = (Rgba::from(top), Rgba::from(ground));
+    let mix = |t: f32, g: f32| t * top.a + g * (1. - top.a);
+    Hsla::from(Rgba {
+        r: mix(t.r, g.r),
+        g: mix(t.g, g.g),
+        b: mix(t.b, g.b),
+        a: 1.,
+    })
+}
+
+#[test]
+fn mapped_themes_show_code_on_every_ground_of_a_diff() {
+    for kind in MAPPED {
+        let name = kind.label();
+        let t = builtin::tokens(kind).expect("a built-in theme");
+        // A changed line is drawn over the background, a changed word over its line.
+        let added = over(t.diff_line_added, t.background);
+        let removed = over(t.diff_line_removed, t.background);
+        let grounds = [
+            (t.background, "a context line"),
+            (added, "an added line"),
+            (removed, "a removed line"),
+            (over(t.diff_content_added, added), "an added word"),
+            (over(t.diff_content_removed, removed), "a removed word"),
+        ];
+        for (text, token) in [
+            (t.on_background, "plain code"),
+            (t.diff_keyword, "a keyword"),
+            (t.diff_annotation, "an annotation"),
+            (t.diff_comment, "a comment"),
+        ] {
+            for (ground, what) in grounds {
+                let ratio = contrast(text, ground);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {token} on {what} has contrast {ratio:.2}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mapped_themes_bring_their_own_terminal_colours() {
+    for kind in MAPPED {
+        let name = kind.label();
+        let t = builtin::tokens(kind).expect("a built-in theme");
+        let ansi = builtin::palette(kind, &t).ansi;
+        for (ix, color) in ansi.iter().enumerate() {
+            let ratio = contrast(*color, t.background);
+            assert!(
+                ratio >= 4.5,
+                "{name}: SGR 3{} text has contrast {ratio:.2}",
+                ix + 1
+            );
+        }
+        // Six hues, each its own: a syntax or status colour standing in would repeat one (GitHub's keywords are
+        // red, which made its cyan a second red).
+        for (a, first) in ansi.iter().enumerate() {
+            for (b, second) in ansi.iter().enumerate().skip(a + 1) {
+                let apart = (hue(*first) - hue(*second)).abs();
+                let apart = apart.min(360. - apart);
+                assert!(
+                    apart >= 15.,
+                    "{name}: SGR 3{} and SGR 3{} are {apart:.0} degrees of hue apart",
+                    a + 1,
+                    b + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gitnuro_and_custom_themes_keep_their_stand_in_terminal_colours() {
+    let dark = builtin::dark();
+    let palette = builtin::palette(ThemeKind::Dark, &dark);
+    assert_eq!(
+        palette.ansi,
+        [
+            dark.error,
+            dark.add_file,
+            dark.conflicting_file,
+            palette.lanes[0],
+            palette.lanes[5],
+            dark.diff_keyword
+        ],
+        "red, green, yellow and cyan from the tokens, blue and magenta from the lanes"
+    );
+    let custom = parse_custom(r#"{"error":"FF112233","diffKeyword":"FF445566"}"#).expect("valid");
+    let palette = builtin::palette(ThemeKind::Custom, &custom);
+    assert_eq!(
+        (palette.ansi[0], palette.ansi[5]),
+        (argb_to_hsla(0xFF112233), argb_to_hsla(0xFF445566)),
+        "a custom theme's own colours"
+    );
+}
+
+#[test]
+fn theme_names_are_stable_in_the_settings_file() {
+    for (kind, name) in [
+        (ThemeKind::Dark, "Dark"),
+        (ThemeKind::Light, "Light"),
+        (ThemeKind::GitHubLight, "GitHubLight"),
+        (ThemeKind::GitHubDark, "GitHubDark"),
+        (ThemeKind::GitKrakenLight, "GitKrakenLight"),
+        (ThemeKind::GitKrakenDark, "GitKrakenDark"),
+        (ThemeKind::Custom, "Custom"),
+    ] {
+        let json = serde_json::Value::String(name.into());
+        assert_eq!(
+            serde_json::to_value(kind).expect("a unit variant"),
+            json,
+            "written as its name"
+        );
+        assert_eq!(
+            serde_json::from_value::<ThemeKind>(json).expect("a known name"),
+            kind,
+            "read back from its name"
+        );
+    }
+    assert_eq!(
+        ThemeKind::ALL.len(),
+        7,
+        "the menu lists every theme checked above"
+    );
+}
+
+#[test]
 fn derived_colours_follow_the_formulas() {
     let dark = builtin::dark();
     assert_eq!(
@@ -147,6 +402,37 @@ fn theme_switch_updates_tokens(cx: &mut TestAppContext) {
             argb_to_hsla(0xFF010203),
             "custom token is used"
         );
+        assert_eq!(
+            cx.theme_g().palette,
+            builtin::palette(ThemeKind::Custom, cx.tokens()),
+            "a custom theme draws the graph in Gitnuro's colours and the terminal in its own"
+        );
+
+        apply(cx, ThemeKind::GitKrakenDark, "").expect("GitKraken Dark applies");
+        assert_eq!(cx.theme_g().kind, ThemeKind::GitKrakenDark, "kind follows");
+        assert_eq!(
+            cx.tokens().background,
+            argb_to_hsla(0xFF1C1E23),
+            "GitKraken's app background"
+        );
+        assert!(Theme::global(cx).is_dark(), "a dark theme: kit mode dark");
+        assert_eq!(
+            cx.lane(1),
+            argb_to_hsla(0xFF0669F7),
+            "the graph is drawn in GitKraken's lane colours"
+        );
+
+        apply(cx, ThemeKind::GitHubLight, "").expect("GitHub Light applies");
+        assert_eq!(
+            Theme::global(cx).mode,
+            ThemeMode::Light,
+            "a light theme: kit mode light"
+        );
+        assert_eq!(
+            Theme::global(cx).colors.background,
+            argb_to_hsla(0xFFFFFFFF),
+            "GitHub's canvas reaches the kit"
+        );
     });
 }
 
@@ -210,7 +496,36 @@ fn kit_map_sets_scrollbar_always(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn lanes_repeat_after_six() {
-    assert_eq!(builtin::lanes().len(), 6, "six lane colours");
-    assert_eq!(builtin::lanes()[0], argb_to_hsla(0xFF42A5F5), "lane 0");
+fn lanes_repeat_after_the_palette() {
+    let palette = |kind| builtin::palette(kind, &builtin::tokens(kind).expect("a built-in theme"));
+    let gitnuro = palette(ThemeKind::Dark);
+    assert_eq!(gitnuro.lanes.len(), 6, "Gitnuro's six lane colours");
+    assert_eq!(gitnuro.lanes[0], argb_to_hsla(0xFF42A5F5), "lane 0");
+    assert_eq!(gitnuro.lane(6), gitnuro.lane(0), "lane 6 repeats lane 0");
+    assert_eq!(
+        palette(ThemeKind::Light).lanes,
+        gitnuro.lanes,
+        "Gitnuro's lanes are the same in its light theme"
+    );
+
+    let gitkraken = palette(ThemeKind::GitKrakenDark);
+    assert_eq!(gitkraken.lanes.len(), 10, "GitKraken's ten graph colours");
+    assert_eq!(gitkraken.lane(9), argb_to_hsla(0xFF2ECE9D), "graph-color-9");
+    assert_eq!(gitkraken.lane(10), gitkraken.lane(0), "lane 10 repeats");
+    let light = palette(ThemeKind::GitKrakenLight);
+    assert_eq!(light.lanes.len(), 10, "ten in the light theme as well");
+    assert_eq!(
+        light.lanes[..7],
+        gitkraken.lanes[..7]
+            .iter()
+            .enumerate()
+            .map(|(lane, color)| match lane {
+                // Lightened for the dark background.
+                2 => argb_to_hsla(0xFF8E00C2),
+                5 => argb_to_hsla(0xFFCD0101),
+                _ => *color,
+            })
+            .collect::<Vec<_>>()[..],
+        "lanes 0 to 6 are GitKraken's own on the light background"
+    );
 }

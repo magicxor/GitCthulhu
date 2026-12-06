@@ -2,8 +2,8 @@
 //!
 //! ONE `UniformListDecoration` pass per frame paints the lines of every visible row: the clip mask comes from the
 //! list's viewport (`bounds.origin - scroll_offset`, never the canvas bounds, which move with the scroll), row tops
-//! are computed in f64 (an f32 formula drifts ~2 px near row 1,000,000), and the segments of all rows go into six
-//! batched paths (one per palette colour), so tessellation does not grow with the number of rows.
+//! are computed in f64 (an f32 formula drifts ~2 px near row 1,000,000), and the segments of all rows go into one
+//! batched path per palette colour, so tessellation does not grow with the number of rows.
 //!
 //! Nodes are row elements (`rows.rs`) painted under the decoration, so every segment stops at the node box
 //! ("node clearance"): `line_up` ends at `cy - 15`, `line_down` starts at `cy + 15` and fork/merge horizontals start
@@ -41,8 +41,8 @@ pub struct GraphDecoration {
     pub graph_w: Pixels,
     /// Horizontal graph scroll in pixels.
     pub hscroll: Pixels,
-    /// The six lane colours.
-    pub lanes: [Hsla; 6],
+    /// The theme's lane colours (`Palette::lanes`).
+    pub lanes: Arc<[Hsla]>,
     /// When set, the painted (layout row, row top) pairs are recorded.
     pub recorder: Option<PaintRecorder>,
 }
@@ -85,15 +85,17 @@ pub enum Seg {
     },
 }
 
-/// Receives the path commands of the rows, by palette slot (`lane % 6`).
+/// Receives the path commands of the rows, by lane.
 pub trait PathSink {
-    /// Appends `seg` to the path of palette slot `color`.
-    fn push(&mut self, color: usize, seg: Seg);
+    /// Appends `seg` to the path of `lane`.
+    fn push(&mut self, lane: usize, seg: Seg);
 }
 
-impl PathSink for [PathBuilder; 6] {
-    fn push(&mut self, color: usize, seg: Seg) {
-        let path = &mut self[color % 6];
+/// One path per palette colour: the lanes beyond the palette repeat it.
+impl PathSink for Vec<PathBuilder> {
+    fn push(&mut self, lane: usize, seg: Seg) {
+        let slot = lane % self.len();
+        let path = &mut self[slot];
         match seg {
             Seg::MoveTo(p) => path.move_to(p),
             Seg::LineTo(p) => path.line_to(p),
@@ -103,8 +105,8 @@ impl PathSink for [PathBuilder; 6] {
 }
 
 impl PathSink for Vec<(usize, Seg)> {
-    fn push(&mut self, color: usize, seg: Seg) {
-        Vec::push(self, (color % 6, seg));
+    fn push(&mut self, lane: usize, seg: Seg) {
+        Vec::push(self, (lane, seg));
     }
 }
 
@@ -239,8 +241,8 @@ impl UniformListDecoration for GraphDecoration {
         let mask = graph_mask(bounds, scroll, self.graph_w);
         let viewport_top = bounds.origin.y - scroll.y;
         let snapshot = self.snapshot.clone();
-        let (offset, show, hscroll, lanes) =
-            (self.offset, self.show_uncommitted, self.hscroll, self.lanes);
+        let (offset, show, hscroll) = (self.offset, self.show_uncommitted, self.hscroll);
+        let lanes = self.lanes.clone();
         let recorder = self.recorder.clone();
         let template = RowGeom::new(mask.origin.x - hscroll, px(0.), h, window);
         let stroke = dpx(m::STROKE, window);
@@ -248,8 +250,8 @@ impl UniformListDecoration for GraphDecoration {
             |_, _, _| (),
             move |_canvas_bounds, _, window, _cx| {
                 window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                    let mut paths: [PathBuilder; 6] =
-                        std::array::from_fn(|_| PathBuilder::stroke(stroke));
+                    let mut paths: Vec<PathBuilder> =
+                        lanes.iter().map(|_| PathBuilder::stroke(stroke)).collect();
                     for (k, v) in visible.clone().enumerate() {
                         let top = row_top(viewport_top, h, visible.start, scroll.y, k);
                         let ix = v + offset;
@@ -262,9 +264,9 @@ impl UniformListDecoration for GraphDecoration {
                         let geom = RowGeom { top, ..template };
                         emit_row(&row.graph, show, &geom, &mut paths);
                     }
-                    for (c, p) in paths.into_iter().enumerate() {
-                        if let Ok(p) = p.build() {
-                            window.paint_path(p, lanes[c]);
+                    for (path, color) in paths.into_iter().zip(lanes.iter()) {
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, *color);
                         }
                     }
                 });

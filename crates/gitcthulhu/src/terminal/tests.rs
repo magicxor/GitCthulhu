@@ -373,11 +373,12 @@ fn a_link_that_may_not_be_opened_is_not_one_under_the_pointer() {
 
 #[test]
 fn colours_come_from_the_theme_tokens() {
-    for tokens in [
-        crate::theme::builtin::dark(),
-        crate::theme::builtin::light(),
-    ] {
-        let colors = super::colors::TerminalColors::of(&tokens, &crate::theme::builtin::lanes());
+    use crate::theme::{ThemeKind, builtin};
+    let themes = ThemeKind::ALL.into_iter().filter_map(|kind| {
+        builtin::tokens(kind).map(|tokens| (tokens, builtin::palette(kind, &tokens)))
+    });
+    for (tokens, palette) in themes {
+        let colors = super::colors::TerminalColors::of(&tokens, &palette);
         assert_eq!(
             colors.background,
             super::colors::rgb(tokens.background),
@@ -385,9 +386,12 @@ fn colours_come_from_the_theme_tokens() {
         );
         assert_eq!(colors.colors.palette.len(), 16, "every ANSI colour is set");
         assert_eq!(
-            colors.colors.palette[1].1,
-            super::colors::rgb(tokens.error),
-            "ANSI red is the theme's error colour"
+            colors.colors.palette[1..7]
+                .iter()
+                .map(|(_, color)| *color)
+                .collect::<Vec<_>>(),
+            palette.ansi.map(super::colors::rgb),
+            "ANSI red to cyan are the palette's"
         );
         assert_ne!(
             colors.foreground, colors.background,

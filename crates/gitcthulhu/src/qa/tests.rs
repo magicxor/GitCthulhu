@@ -245,6 +245,16 @@ fn settings_verbs_change_the_settings(cx: &mut TestAppContext) {
         "the light theme is requested"
     );
     assert!(
+        run_line(cx, handle, dir.path(), "set theme gitkraken-dark").is_ok(),
+        "a theme named by two words"
+    );
+    assert!(
+        cx.update(|cx| {
+            settings::get_or_default(cx).theme == crate::theme::ThemeKind::GitKrakenDark
+        }),
+        "GitKraken Dark is requested"
+    );
+    assert!(
         run_line(cx, handle, dir.path(), "set theme neon").is_err(),
         "unknown theme"
     );

@@ -26,7 +26,7 @@ use crate::metrics::log as m;
 use crate::metrics::{dp, dpx};
 use crate::tab::model::{GraphCell, LogCommit, LogRow, LogSnapshot};
 use crate::tab::ui::Selection;
-use crate::theme::{TextStyleExt as _, Tokens};
+use crate::theme::{Palette, TextStyleExt as _, Tokens};
 use crate::widgets::avatar::{Avatar, AvatarShape};
 use crate::widgets::date::{DateFormat, format_date, local_offset_minutes};
 use crate::widgets::{InstantTooltip, with_layer};
@@ -77,8 +77,7 @@ pub struct Frame {
     /// Row height in dp.
     pub row_h: f32,
     pub tokens: Tokens,
-    pub lanes: [Hsla; 6],
-    pub remote_chip: Hsla,
+    pub palette: Palette,
     pub selected: Selected,
     /// `Some` while the search bar is open.
     pub search: Option<SearchFrame>,
@@ -89,7 +88,7 @@ pub struct Frame {
 
 impl Frame {
     fn lane(&self, lane: u16) -> Hsla {
-        self.lanes[usize::from(lane) % self.lanes.len()]
+        self.palette.lane(lane)
     }
 }
 
@@ -420,7 +419,7 @@ impl LogView {
             let list = self.chips.get(&id);
             let colors = ChipColors {
                 lane: f.lane(row.graph.node_lane),
-                remote: f.remote_chip,
+                remote: f.palette.remote_chip,
                 tokens: t,
             };
             Some(self.render_chips(ix, list, colors, cx))

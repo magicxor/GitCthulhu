@@ -351,7 +351,7 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         let theme = cx.theme_g();
-        let colors = TerminalColors::of(&theme.tokens, &theme.lanes);
+        let colors = TerminalColors::of(&theme.tokens, &theme.palette);
         let started = shell.and_then(|shell| {
             Tty::new(shell, &colors.colors, colors.background, colors.foreground)
         });
@@ -696,7 +696,7 @@ impl Render for TerminalPanel {
         let tokens = *cx.tokens();
         let max = max_height(window);
         let height = clamp_height(self.height(cx), max);
-        let background = TerminalColors::of(&tokens, &cx.theme_g().lanes).background;
+        let background = TerminalColors::of(&tokens, &cx.theme_g().palette).background;
         let weak = cx.weak_entity();
         let commit = weak.clone();
         let header = self.header(cx);

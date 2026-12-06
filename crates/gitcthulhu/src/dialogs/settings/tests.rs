@@ -80,6 +80,15 @@ fn pick(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str, index: usiz
     click(cx, handle, ids::select_option(key, index));
 }
 
+/// Picks `kind` in the theme menu.
+fn pick_theme(cx: &mut TestAppContext, handle: AnyWindowHandle, kind: ThemeKind) {
+    let index = ThemeKind::ALL
+        .iter()
+        .position(|k| *k == kind)
+        .expect("every theme is in the menu");
+    pick(cx, handle, "theme", index);
+}
+
 fn select_page(cx: &mut TestAppContext, handle: AnyWindowHandle, page: SettingsPage) {
     click(cx, handle, ids::entry(page));
 }
@@ -217,7 +226,7 @@ fn controls_have_the_spec_widths(cx: &mut TestAppContext) {
     })
     .expect("window");
     select_page(cx, handle, SettingsPage::Appearance);
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     cx.update_window(handle, |_, window, _| {
         let row = bounds(window, ids::row("custom-theme"));
         assert_rect(
@@ -400,7 +409,7 @@ fn changes_apply_immediately(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn theme_switch_live(cx: &mut TestAppContext) {
     let (handle, _) = open_settings(cx, DEFAULT_SIZE, None);
-    pick(cx, handle, "theme", 0);
+    pick_theme(cx, handle, ThemeKind::Light);
     assert_eq!(settings_of(cx).theme, ThemeKind::Light);
     cx.update(|cx| {
         assert_eq!(
@@ -415,8 +424,17 @@ fn theme_switch_live(cx: &mut TestAppContext) {
         assert!(window.has_active_dialog(cx), "the dialog stays open");
     })
     .expect("window");
-    pick(cx, handle, "theme", 1);
+    pick_theme(cx, handle, ThemeKind::Dark);
     cx.update(|cx| assert_eq!(cx.tokens().background, builtin::dark().background));
+    pick_theme(cx, handle, ThemeKind::GitHubDark);
+    assert_eq!(settings_of(cx).theme, ThemeKind::GitHubDark);
+    cx.update(|cx| {
+        assert_eq!(
+            Some(*cx.tokens()),
+            builtin::tokens(ThemeKind::GitHubDark),
+            "a theme further down the menu applies as well"
+        );
+    });
 }
 
 #[gpui_kit::test]
@@ -429,7 +447,7 @@ fn custom_theme_starts_from_the_current_theme_and_hides_with_other_themes(cx: &m
         );
     })
     .expect("window");
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     let s = settings_of(cx);
     assert_eq!(s.theme, ThemeKind::Custom);
     assert!(
@@ -445,7 +463,7 @@ fn custom_theme_starts_from_the_current_theme_and_hides_with_other_themes(cx: &m
         window.find(ids::THEME_EDITOR);
     })
     .expect("window");
-    pick(cx, handle, "theme", 1);
+    pick_theme(cx, handle, ThemeKind::Dark);
     cx.update_window(handle, |_, window, _| {
         assert!(window.try_find(ids::THEME_EDITOR).is_none());
     })
@@ -455,7 +473,7 @@ fn custom_theme_starts_from_the_current_theme_and_hides_with_other_themes(cx: &m
 #[gpui_kit::test]
 fn custom_theme_edits_apply_after_one_second_and_errors_fall_back_to_dark(cx: &mut TestAppContext) {
     let (handle, app) = open_settings(cx, DEFAULT_SIZE, None);
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     let v = view(cx);
     let editor = cx.update(|cx| v.read(cx).fields.custom_theme.clone());
     let edit = |cx: &mut TestAppContext, text: &str| {
@@ -529,7 +547,7 @@ fn closing_inside_the_quiet_period_keeps_the_edits(cx: &mut TestAppContext) {
     });
     let (handle, _) = open_app(cx, DEFAULT_SIZE);
     show(cx, handle, Some(SettingsPage::Appearance));
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     let v = view(cx);
     let editor = cx.update(|cx| v.read(cx).fields.custom_theme.clone());
     cx.update_window(handle, |_, window, cx| {
@@ -558,7 +576,7 @@ fn closing_inside_the_quiet_period_keeps_the_edits(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_inside_the_quiet_period_keeps_the_edit_too(cx: &mut TestAppContext) {
     let (handle, _) = open_settings(cx, DEFAULT_SIZE, None);
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     let v = view(cx);
     let editor = cx.update(|cx| v.read(cx).fields.custom_theme.clone());
     cx.update_window(handle, |_, window, cx| {
@@ -1429,7 +1447,7 @@ fn choosing_custom_with_an_unusable_stored_theme_says_so(cx: &mut TestAppContext
     cx.update(|cx| settings::update(cx, |s| s.custom_theme = "{ broken".into()));
     let (handle, app) = open_app(cx, DEFAULT_SIZE);
     show(cx, handle, None);
-    pick(cx, handle, "theme", 2);
+    pick_theme(cx, handle, ThemeKind::Custom);
     assert_eq!(settings_of(cx).theme, ThemeKind::Custom);
     assert_eq!(
         settings_of(cx).custom_theme,

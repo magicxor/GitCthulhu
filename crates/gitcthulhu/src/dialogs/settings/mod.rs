@@ -1316,7 +1316,8 @@ impl RenderOnce for SettingRow {
     }
 }
 
-/// A text link inside a settings row: `primary` text, `primary_variant` on hover.
+/// A text link inside a settings row, coloured like `TextLink`: `primary_variant` text, `on_background` on hover
+/// (`primary` is a button fill, which a white label reads on and text on the dialog does not).
 pub(crate) fn text_link(
     id: impl Into<ElementId>,
     text: &'static str,
@@ -1324,13 +1325,13 @@ pub(crate) fn text_link(
     cx: &App,
 ) -> impl IntoElement {
     let tokens = cx.tokens();
-    let hover = tokens.primary_variant;
+    let hover = tokens.on_background;
     div()
         .id(id)
         .flex_none()
         .whitespace_nowrap()
         .text_body2()
-        .text_color(tokens.primary)
+        .text_color(tokens.primary_variant)
         .cursor_pointer()
         .hover(move |s| s.text_color(hover))
         .on_click(move |_, window, cx| on_click(window, cx))

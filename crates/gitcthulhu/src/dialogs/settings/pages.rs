@@ -172,23 +172,15 @@ fn write_pick(write: impl Fn(&mut Settings) + 'static) -> Pick {
 impl SettingsView {
     pub(super) fn appearance_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = settings::get_or_default(cx);
-        let theme_label = match s.theme {
-            ThemeKind::Dark => "Dark",
-            ThemeKind::Light => "Light",
-            ThemeKind::Custom => "Custom",
-        };
-        let themes: Vec<(SharedString, Pick)> = [
-            ("Light", ThemeKind::Light),
-            ("Dark", ThemeKind::Dark),
-            ("Custom", ThemeKind::Custom),
-        ]
-        .into_iter()
-        .map(|(label, kind)| {
-            let pick: Pick = Rc::new(move |this, window, cx| this.choose_theme(kind, window, cx));
-            (SharedString::from(label), pick)
-        })
-        .collect();
-        let theme_select = self.select("theme", theme_label, themes, cx);
+        let themes: Vec<(SharedString, Pick)> = ThemeKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let pick: Pick =
+                    Rc::new(move |this, window, cx| this.choose_theme(kind, window, cx));
+                (SharedString::from(kind.label()), pick)
+            })
+            .collect();
+        let theme_select = self.select("theme", s.theme.label(), themes, cx);
 
         let spacing_label = match s.lines_height {
             LinesHeight::Spaced => "Spaced",
@@ -241,7 +233,7 @@ impl SettingsView {
 
         let mut rows = vec![
             SettingRow::new("theme", "Theme")
-                .subtitle("Select the UI theme between light and dark mode")
+                .subtitle("Select the UI theme")
                 .control(theme_select)
                 .into_any_element(),
         ];

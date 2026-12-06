@@ -4,7 +4,7 @@
 use but_tty::{Colors, RgbColor};
 use gpui_kit::{Hsla, Rgba};
 
-use crate::theme::Tokens;
+use crate::theme::{Palette, Tokens};
 
 /// What a terminal is drawn in: the palette and defaults, and the ground and text for what they leave unset.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,9 +15,9 @@ pub(super) struct TerminalColors {
 }
 
 impl TerminalColors {
-    /// The colours of the theme with `tokens` and commit-graph `lanes` (whose blue and pink stand in for ANSI blue
-    /// and magenta, which Gitnuro's tokens lack).
-    pub fn of(tokens: &Tokens, lanes: &[Hsla; 6]) -> Self {
+    /// The colours of the theme with `tokens` and `palette` (which has the ANSI blue and magenta that Gitnuro's
+    /// tokens lack).
+    pub fn of(tokens: &Tokens, palette: &Palette) -> Self {
         let ground = tokens.background;
         let flat = |color: Hsla| over(color, ground);
         let bg = rgb(ground);
@@ -32,8 +32,8 @@ impl TerminalColors {
             flat(tokens.error),
             flat(tokens.add_file),
             flat(tokens.conflicting_file),
-            flat(lanes[0]),
-            flat(lanes[5]),
+            flat(palette.ansi_blue),
+            flat(palette.ansi_magenta),
             flat(tokens.diff_keyword),
         ]
         .map(rgb);

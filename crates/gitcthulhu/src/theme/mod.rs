@@ -4,6 +4,8 @@
 //! The tokens are the single source of colour for every GitCthulhu widget. [`apply`] also projects them onto the
 //! gpui-kit `Theme` ([`kit_map`]) so that kit components (inputs, scrollbars, dialogs) match.
 
+use std::sync::Arc;
+
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, Rgba, black, white};
 use serde::{Deserialize, Serialize};
@@ -162,16 +164,50 @@ impl Tokens {
     }
 }
 
-/// Which theme is active.
+/// Which theme is active. The variant names are the values of `theme` in `settings.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeKind {
-    /// The built-in dark theme.
+    /// Gitnuro's dark theme.
     #[default]
     Dark,
-    /// The built-in light theme.
+    /// Gitnuro's light theme.
     Light,
+    /// The colours of github.com's light theme.
+    GitHubLight,
+    /// The colours of github.com's dark theme.
+    GitHubDark,
+    /// The colours of GitKraken's light theme.
+    GitKrakenLight,
+    /// The colours of GitKraken's dark theme.
+    GitKrakenDark,
     /// The user's custom theme JSON from the settings.
     Custom,
+}
+
+impl ThemeKind {
+    /// Every theme, in the order of the settings' theme menu.
+    pub const ALL: [ThemeKind; 7] = [
+        ThemeKind::Light,
+        ThemeKind::Dark,
+        ThemeKind::GitHubLight,
+        ThemeKind::GitHubDark,
+        ThemeKind::GitKrakenLight,
+        ThemeKind::GitKrakenDark,
+        ThemeKind::Custom,
+    ];
+
+    /// The name shown in the settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeKind::Dark => "Dark",
+            ThemeKind::Light => "Light",
+            ThemeKind::GitHubLight => "GitHub Light",
+            ThemeKind::GitHubDark => "GitHub Dark",
+            ThemeKind::GitKrakenLight => "GitKraken Light",
+            ThemeKind::GitKrakenDark => "GitKraken Dark",
+            ThemeKind::Custom => "Custom",
+        }
+    }
 }
 
 /// A custom theme could not be used.
@@ -186,6 +222,26 @@ impl std::fmt::Display for CustomThemeError {
 
 impl std::error::Error for CustomThemeError {}
 
+/// The colours of a theme that Gitnuro's tokens have no key for. A custom theme takes the Dark theme's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    /// Commit-graph lane colours (08 §0.1), never empty; a graph with more lanes repeats them.
+    pub lanes: Arc<[Hsla]>,
+    /// Remote branch chip colour (08 §2.12).
+    pub remote_chip: Hsla,
+    /// The terminal's ANSI blue.
+    pub ansi_blue: Hsla,
+    /// The terminal's ANSI magenta.
+    pub ansi_magenta: Hsla,
+}
+
+impl Palette {
+    /// The colour of commit-graph `lane`.
+    pub fn lane(&self, lane: u16) -> Hsla {
+        self.lanes[usize::from(lane) % self.lanes.len()]
+    }
+}
+
 /// The active theme: tokens plus the app-owned palette (the kit theme schema is closed, so lane and chip colours
 /// live here).
 #[derive(Clone, Debug)]
@@ -195,10 +251,7 @@ pub struct ThemeGlobal {
     /// The theme the settings asked for.
     pub requested: ThemeKind,
     pub tokens: Tokens,
-    /// Commit-graph lane colours (08 §0.1).
-    pub lanes: [Hsla; 6],
-    /// Remote branch chip colour (08 §2.12).
-    pub remote_chip: Hsla,
+    pub palette: Palette,
     /// The UI scale this theme was projected with.
     pub scale: f32,
     /// The custom theme JSON this theme was built from (empty unless `kind` is `Custom`).
@@ -223,8 +276,7 @@ impl ActiveTokens for App {
     }
 
     fn lane(&self, lane: u16) -> Hsla {
-        let lanes = &self.global::<ThemeGlobal>().lanes;
-        lanes[lane as usize % lanes.len()]
+        self.global::<ThemeGlobal>().palette.lane(lane)
     }
 
     fn theme_g(&self) -> &ThemeGlobal {
@@ -266,10 +318,9 @@ pub fn parse_custom(json: &str) -> Result<Tokens, CustomThemeError> {
 }
 
 fn tokens_for(kind: ThemeKind, custom_json: &str) -> (ThemeKind, Tokens, Option<CustomThemeError>) {
-    match kind {
-        ThemeKind::Dark => (ThemeKind::Dark, builtin::dark(), None),
-        ThemeKind::Light => (ThemeKind::Light, builtin::light(), None),
-        ThemeKind::Custom => match parse_custom(custom_json) {
+    match builtin::tokens(kind) {
+        Some(tokens) => (kind, tokens, None),
+        None => match parse_custom(custom_json) {
             Ok(tokens) => (ThemeKind::Custom, tokens, None),
             Err(err) => (ThemeKind::Dark, builtin::dark(), Some(err)),
         },
@@ -296,8 +347,7 @@ fn install(
         kind,
         requested,
         tokens,
-        lanes: builtin::lanes(),
-        remote_chip: builtin::remote_chip(),
+        palette: builtin::palette(kind),
         scale,
         custom_json: if requested == ThemeKind::Custom {
             custom_json.to_owned()

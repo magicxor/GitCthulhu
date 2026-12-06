@@ -1473,7 +1473,7 @@ struct DecoratedLog {
 impl Render for DecoratedLog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::theme::ActiveTokens as _;
-        let lanes = cx.theme_g().lanes;
+        let lanes = cx.theme_g().palette.lanes.clone();
         let count = self.snapshot.rows.len();
         uniform_list("log", count, |range, _, _| {
             range

@@ -684,9 +684,9 @@ pub fn summary_counts(status: Option<&Status>) -> [u32; 4] {
 
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (t, lanes, remote_chip) = {
+        let (t, palette) = {
             let theme = cx.theme_g();
-            (theme.tokens, theme.lanes, theme.remote_chip)
+            (theme.tokens, theme.palette.clone())
         };
         let settings = crate::settings::get_or_default(cx);
         let row_h = metrics::LineHeights::of(settings.lines_height).log_row;
@@ -765,8 +765,7 @@ impl Render for LogView {
                 hscroll: self.hscroll,
                 row_h,
                 tokens: t,
-                lanes,
-                remote_chip,
+                palette: palette.clone(),
                 selected,
                 search: search_frame,
                 uncommitted: UncommittedInfo {
@@ -812,7 +811,7 @@ impl Render for LogView {
                 show_uncommitted: show,
                 graph_w: dpx(graph_w, window),
                 hscroll: self.hscroll,
-                lanes,
+                lanes: palette.lanes,
                 recorder: None,
             })
             .size_full();

@@ -86,14 +86,16 @@ pub(super) fn register(cx: &mut App) {
         cx,
         Verb::new(
             "set theme",
-            "set theme dark|light",
+            "set theme dark|light|github-light|github-dark|gitkraken-light|gitkraken-dark",
             "Switches the built-in theme",
             |_, cx, args| {
-                let kind = match args.text(0, "dark or light")?.to_lowercase().as_str() {
-                    "dark" => ThemeKind::Dark,
-                    "light" => ThemeKind::Light,
-                    other => return Err(format!("unknown theme '{other}' (dark or light)")),
-                };
+                // The settings' names in lower case, words joined by a hyphen.
+                let name = args.text(0, "theme")?.to_lowercase();
+                let kind = ThemeKind::ALL
+                    .into_iter()
+                    .filter(|kind| *kind != ThemeKind::Custom)
+                    .find(|kind| kind.label().to_lowercase().replace(' ', "-") == name)
+                    .ok_or_else(|| format!("unknown theme '{name}'"))?;
                 settings::update(cx, |s| s.theme = kind);
                 Ok(format!("{kind:?}"))
             },

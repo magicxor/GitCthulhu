@@ -39,8 +39,8 @@ command line. GitCthulhu never passes `--no-verify` unless you choose "Retry wit
   branches, "Create pull request" and "Checkout pull request".
 - **Update notice**: checks an update manifest and shows a notice in the bottom bar (only when the build is
   configured with a manifest URL; see below). There is no in-app installation.
-- **Settings**: dark and light theme, scale, date and time format, layout, proxy, authentication, accounts, AI,
-  terminal, updates and logs.
+- **Settings**: dark and light themes (Gitnuro's, GitHub's and GitKraken's colours, or a custom one), scale, date
+  and time format, layout, proxy, authentication, accounts, AI, terminal, updates and logs.
 
 ## Building
 

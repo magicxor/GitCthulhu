@@ -328,7 +328,7 @@ impl TerminalView {
     /// The theme's colours, applied when they changed (theme switch).
     fn sync_colors(&mut self, cx: &App) {
         let theme = cx.theme_g();
-        let colors = TerminalColors::of(&theme.tokens, &theme.lanes);
+        let colors = TerminalColors::of(&theme.tokens, &theme.palette);
         if colors != self.colors {
             self.tty
                 .set_colors(&colors.colors, colors.background, colors.foreground);

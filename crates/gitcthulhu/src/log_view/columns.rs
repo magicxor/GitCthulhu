@@ -221,7 +221,8 @@ impl ColumnWidths {
 /// A column other than the flexible one is `pane × share` rounded to whole dp, or its default width without a
 /// share, and at least its minimum. The flexible column takes the rest, so the widths add up to `pane`. When that
 /// would leave the flexible column less than its minimum, the others give up what they have above their minimums,
-/// in proportion; in a pane too narrow for every minimum they share what is left in proportion to their minimums.
+/// in proportion. In a pane too narrow for every minimum, all shown columns share it in proportion to their
+/// minimums: none of them disappears while the pane has any width.
 pub fn resolve(columns: &LogColumns, pane: Option<f32>, graph_auto: f32) -> ColumnWidths {
     let mut widths = ColumnWidths::default();
     let Some(flexible) = columns.flexible() else {
@@ -244,7 +245,7 @@ pub fn resolve(columns: &LogColumns, pane: Option<f32>, graph_auto: f32) -> Colu
         return widths;
     };
     let taken: f32 = fixed().map(|c| widths.get(c)).sum();
-    let room = (pane - flexible.min_width()).max(0.);
+    let room = pane - flexible.min_width();
     if taken > room {
         let least: f32 = fixed().map(LogColumn::min_width).sum();
         for column in fixed() {
@@ -252,7 +253,7 @@ pub fn resolve(columns: &LogColumns, pane: Option<f32>, graph_auto: f32) -> Colu
             let width = if least < room {
                 min + (widths.get(column) - min) * (room - least) / (taken - least)
             } else {
-                min * room / least
+                min * pane / (least + flexible.min_width())
             };
             widths.set(column, width.floor());
         }
@@ -432,16 +433,26 @@ mod tests {
             );
         }
         assert_eq!(tight.iter().sum::<f32>(), 500., "and the pane is filled");
-        let narrow = widths(&columns, 300.);
-        assert!(narrow[1] >= 100., "Message keeps its minimum: {narrow:?}");
+        // Not even the minimums (100 + 100 + 60 + 60 + 60) fit: every column gets its minimum's share of the pane.
         assert_eq!(
-            narrow.iter().sum::<f32>(),
-            300.,
-            "the columns still fill the pane"
+            widths(&columns, 300.),
+            [78., 81., 47., 47., 47.],
+            "300 / 380 of each minimum, Message takes the rounding"
         );
+        let sliver = widths(&columns, 90.);
         assert!(
-            narrow.iter().all(|w| *w > 0.),
-            "every shown column keeps some width: {narrow:?}"
+            sliver.iter().all(|w| *w > 0.),
+            "no shown column disappears, even in a pane narrower than Message's minimum: {sliver:?}"
+        );
+        assert_eq!(
+            sliver.iter().sum::<f32>(),
+            90.,
+            "and the pane is still filled"
+        );
+        assert_eq!(
+            widths(&columns, 0.),
+            [0.; 5],
+            "an empty pane has empty columns"
         );
     }
 

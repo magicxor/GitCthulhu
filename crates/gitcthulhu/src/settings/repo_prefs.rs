@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::io::{Loaded, load, write_atomic};
 use super::state::canonical;
+use crate::log_view::columns::LogColumns;
 
 /// Sign-off configuration of one repository (replaces Gitnuro's per-repo INI).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,20 @@ pub struct RepoPref {
     pub preferred_forge_user: Option<serde_json::Value>,
     /// Path of the pull request template.
     pub pr_template_path: Option<String>,
+    /// The columns of the log: which are shown and how wide they are.
+    #[serde(deserialize_with = "lenient_log_columns")]
+    pub log_columns: LogColumns,
+}
+
+/// Reads `log_columns` without ever failing: a value that does not fit resets only the columns, where an error would
+/// reset every preference of the repository (`io::load` drops the whole entry of a key that does not deserialize).
+fn lenient_log_columns<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<LogColumns, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<LogColumns>(value)
+        .unwrap_or_default()
+        .sanitized())
 }
 
 /// All repository preferences.

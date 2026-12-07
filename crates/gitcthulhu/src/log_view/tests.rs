@@ -145,7 +145,14 @@ fn header_and_rows_geometry(cx: &mut TestAppContext) {
         // Literal spec values (08 §2.1, §2.4, §0.3), not the constants the view renders with.
         assert_rect(window, ids::HEADER, x0, y0, w, 34.);
         assert_rect(window, ids::HEADER_GRAPH, x0, y0, 120., 34.);
-        assert_rect(window, ids::HEADER_DIVIDER, x0 + 120., y0, 8., 34.);
+        assert_rect(
+            window,
+            ids::header_divider(LogColumn::Graph),
+            x0 + 120.,
+            y0,
+            8.,
+            34.,
+        );
         let message = bounds(window, ids::HEADER_MESSAGE);
         assert_eq!(
             message.origin.x.as_f32() + 16.,
@@ -186,6 +193,12 @@ fn header_and_rows_geometry(cx: &mut TestAppContext) {
             ((date.origin.x + date.size.width).as_f32() - (x0 + w - 4.)).abs() <= 0.5,
             "the date box (16 dp padding inside) ends 4 dp before the row's right edge"
         );
+        assert_width(window, (ids::DATE, 2usize), 150.);
+        let date_divider = bounds(window, ids::header_divider(LogColumn::Message));
+        assert!(
+            (date_divider.origin.x - date.origin.x).as_f32().abs() <= 0.5,
+            "the Date label's divider stands where the date cells start"
+        );
         let divider = bounds(window, ids::LIST_DIVIDER);
         assert_eq!(divider.origin.x.as_f32(), x0 + 120.);
         assert_width(window, ids::LIST_DIVIDER, 8.);
@@ -207,20 +220,17 @@ fn compact_rows_are_34(cx: &mut TestAppContext) {
     });
 }
 
-/// 21 §8.2: the divider drag changes the width and clamps at 100; the clamped accumulator leaves no dead zone
-/// (fix of 08 §9.3).
+/// 21 §8.2: the divider drag changes the width and clamps at 100; a drag starts from the width on screen, so there
+/// is no dead zone (fix of 08 §9.3). A released drag stores the columns for the repository.
 #[gpui_kit::test]
 fn graph_width_clamp_and_drag(cx: &mut TestAppContext) {
-    assert_eq!(graph_width_from(120., 0.), 120.);
-    assert_eq!(graph_width_from(120., -50.), 100.);
-    assert_eq!(clamp_padding_from(120., -50.), -20.);
     assert_eq!(graph_real_width(120., None), 120., "empty log: 2 + 2 lanes");
     assert_eq!(graph_real_width(120., Some(0)), 120.);
     assert_eq!(graph_real_width(120., Some(6)), 240.);
     let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
     let ui = ui_of(&tab, cx);
     let centre = frame(cx, handle, |window, _| {
-        bounds(window, ids::HEADER_DIVIDER).center()
+        bounds(window, ids::header_divider(LogColumn::Graph)).center()
     });
     frame(cx, handle, |window, cx| {
         window.drag(centre, point(centre.x - px(50.), centre.y), cx);
@@ -228,10 +238,15 @@ fn graph_width_clamp_and_drag(cx: &mut TestAppContext) {
     frame(cx, handle, |window, _| {
         assert_width(window, ids::HEADER_GRAPH, 100.);
     });
+    let columns = cx.update(|cx| ui.read(cx).log_columns);
+    assert!(
+        columns.shares.is_some(),
+        "a drag turns the widths into shares of the pane"
+    );
     assert_eq!(
-        cx.update(|cx| ui.read(cx).graph_padding),
-        -20.,
-        "the accumulator is clamped"
+        stored_columns(&tab, cx),
+        columns,
+        "the release stores the columns"
     );
     let centre = frame(cx, handle, |window, _| {
         bounds(window, ids::LIST_DIVIDER).center()
@@ -248,6 +263,383 @@ fn graph_width_clamp_and_drag(cx: &mut TestAppContext) {
             "the list divider follows"
         );
     });
+}
+
+/// The minimum of the flexible column is the width it is drawn with: the rows' 4 dp end padding is not part of it.
+#[gpui_kit::test]
+fn a_drag_leaves_the_message_its_full_minimum(cx: &mut TestAppContext) {
+    let (handle, _app, _tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    let centre = frame(cx, handle, |window, _| {
+        bounds(window, ids::header_divider(LogColumn::Graph)).center()
+    });
+    frame(cx, handle, |window, cx| {
+        window.drag(centre, point(centre.x + px(600.), centre.y), cx);
+    });
+    frame(cx, handle, |window, _| {
+        // Graph 120, Message, Date 150: the Message label is its 100 dp column less the 8 dp divider.
+        assert_width(window, ids::HEADER_MESSAGE, 92.);
+        let o = log_origin(window);
+        assert_width(
+            window,
+            ids::HEADER_GRAPH,
+            o.size.width.as_f32() - 4. - 150. - 100.,
+        );
+    });
+}
+
+/// A press and release on a divider without a move is not a resize: the widths stay automatic.
+#[gpui_kit::test]
+fn a_click_on_a_divider_changes_nothing(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    let ui = ui_of(&tab, cx);
+    frame(cx, handle, |window, cx| {
+        window.click(ids::header_divider(LogColumn::Graph), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| ui.read(cx).log_columns),
+        LogColumns::default(),
+        "no drag, no shares"
+    );
+    assert_eq!(
+        stored_columns(&tab, cx),
+        LogColumns::default(),
+        "nothing is stored"
+    );
+}
+
+// ── columns ─────────────────────────────────────────────────────────────────────────────────────────
+
+const ALL_COLUMNS: LogColumns = LogColumns {
+    graph: true,
+    message: true,
+    author: true,
+    date: true,
+    sha: true,
+    shares: None,
+};
+
+fn set_columns(tab: &Entity<RepoTab>, columns: LogColumns, cx: &mut TestAppContext) {
+    ui_of(tab, cx).update(cx, |ui, cx| ui.set_log_columns(columns, cx));
+}
+
+/// The columns `repos.json` holds for the tab's repository.
+fn stored_columns(tab: &Entity<RepoTab>, cx: &mut TestAppContext) -> LogColumns {
+    cx.update(|cx| {
+        let path = tab.read(cx).path().clone();
+        cx.global::<crate::app::AppState>()
+            .repo_prefs
+            .get(&path)
+            .log_columns
+    })
+}
+
+/// Every column's header label and divider stand where the column's cells start; the columns after the flexible
+/// Message are measured from the row's end (4 dp padding): Sha 100, Date 150, Author 140.
+#[gpui_kit::test]
+fn header_labels_line_up_with_the_cells_of_every_column(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    set_columns(&tab, ALL_COLUMNS, cx);
+    frame(cx, handle, |_, _| ());
+    frame(cx, handle, |window, _| {
+        let o = log_origin(window);
+        let end = (o.origin.x + o.size.width).as_f32() - 4.;
+        let sha = end - 100.;
+        let date = sha - 150.;
+        let author = date - 140.;
+        for (cell, header, left, start, width) in [
+            (
+                ids::AUTHOR,
+                ids::HEADER_AUTHOR,
+                LogColumn::Message,
+                author,
+                140.,
+            ),
+            (ids::DATE, ids::HEADER_DATE, LogColumn::Author, date, 150.),
+            (ids::SHA, ids::HEADER_SHA, LogColumn::Date, sha, 100.),
+        ] {
+            let in_row = bounds(window, (cell, 1usize));
+            assert!(
+                (in_row.origin.x.as_f32() - start).abs() <= 0.5
+                    && (in_row.size.width.as_f32() - width).abs() <= 0.5,
+                "the {cell} cell is {width} dp wide at {start}: {in_row:?}"
+            );
+            let divider = bounds(window, ids::header_divider(left));
+            assert!(
+                (divider.origin.x.as_f32() - start).abs() <= 0.5,
+                "the divider of {header} stands at the start of its column: {divider:?}, {start}"
+            );
+            let label = bounds(window, header);
+            assert!(
+                (label.origin.x.as_f32() - (start + 8.)).abs() <= 0.5
+                    && (label.size.width.as_f32() - (width - 8.)).abs() <= 0.5,
+                "the label of {header} follows its divider and ends with its column: {label:?}"
+            );
+        }
+        let message = bounds(window, ids::HEADER_MESSAGE);
+        assert!(
+            ((message.origin.x + message.size.width).as_f32() - author).abs() <= 0.5,
+            "Message takes what is left before Author"
+        );
+    });
+}
+
+/// Resized columns are shares of the pane: when the pane gets narrower they all shrink in proportion.
+#[gpui_kit::test]
+fn resized_columns_keep_their_proportions_when_the_pane_changes(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    // Graph, Message, Date and Sha: Message stays above its minimum in the narrower pane too.
+    set_columns(
+        &tab,
+        LogColumns::default().with_shown(LogColumn::Sha, true),
+        cx,
+    );
+    frame(cx, handle, |_, _| ());
+    let centre = frame(cx, handle, |window, _| {
+        bounds(window, ids::header_divider(LogColumn::Graph)).center()
+    });
+    frame(cx, handle, |window, cx| {
+        window.drag(centre, point(centre.x + px(80.), centre.y), cx);
+    });
+    let pane = frame(cx, handle, |window, _| {
+        assert_width(window, ids::HEADER_GRAPH, 200.);
+        assert_width(window, (ids::DATE, 1usize), 150.);
+        log_origin(window).size.width.as_f32()
+    });
+    // The right pane takes 100 dp from the log.
+    cx.update(|cx| crate::settings::state::update(cx, |s| s.third_pane_width += 100.));
+    // The pane is measured while painting: the frame after that lays the columns out for the new width.
+    frame(cx, handle, |_, _| ());
+    frame(cx, handle, |_, _| ());
+    frame(cx, handle, |window, _| {
+        let narrow = log_origin(window).size.width.as_f32();
+        assert!(
+            (narrow - (pane - 100.)).abs() <= 0.5,
+            "the log pane lost 100 dp: {pane} -> {narrow}"
+        );
+        // The columns share the pane less the rows' 4 dp end padding.
+        let scaled = |width: f32| (width * (narrow - 4.) / (pane - 4.)).round();
+        assert_width(window, ids::HEADER_GRAPH, scaled(200.));
+        assert_width(window, (ids::DATE, 1usize), scaled(150.));
+        assert_width(window, (ids::SHA, 1usize), scaled(100.));
+    });
+}
+
+/// Without the Graph column there are no nodes, no graph divider over the list, and the message starts at the
+/// row's start.
+#[gpui_kit::test]
+fn a_hidden_graph_leaves_nothing_of_the_graph(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    frame(cx, handle, |window, _| {
+        assert!(
+            window.try_find((ids::NODE, 1usize)).is_some(),
+            "the graph is shown by default"
+        );
+    });
+    set_columns(
+        &tab,
+        LogColumns::default().with_shown(LogColumn::Graph, false),
+        cx,
+    );
+    frame(cx, handle, |window, _| {
+        for (gone, what) in [
+            (window.try_find((ids::NODE, 1usize)).is_none(), "node"),
+            (window.try_find(ids::LIST_DIVIDER).is_none(), "list divider"),
+            (window.try_find(ids::HEADER_GRAPH).is_none(), "header label"),
+        ] {
+            assert!(gone, "a hidden graph has no {what}");
+        }
+        let x0 = log_origin(window).origin.x.as_f32();
+        // Row 2 has no chips.
+        assert_eq!(
+            bounds(window, (ids::MESSAGE, 2usize)).origin.x.as_f32() + 8.,
+            x0 + 24.,
+            "the message text starts 24 dp into the row"
+        );
+        assert_eq!(
+            bounds(window, ids::HEADER_MESSAGE).origin.x.as_f32(),
+            x0,
+            "the Message label is the first of the header"
+        );
+    });
+}
+
+/// The match bar belongs to the row, not to the Message column: it stands 8 dp after the graph, and at the row's
+/// start when the graph is the only column (there is nothing after the graph then).
+#[gpui_kit::test]
+fn search_marks_matches_while_the_message_is_hidden(cx: &mut TestAppContext) {
+    let graph_and_date = LogColumns::default().with_shown(LogColumn::Message, false);
+    let graph_only = graph_and_date.with_shown(LogColumn::Date, false);
+    for (columns, bar_x) in [(graph_and_date, 120. + 8.), (graph_only, 8.)] {
+        let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(5), DEFAULT_SIZE);
+        set_columns(&tab, columns, cx);
+        let ui = ui_of(&tab, cx);
+        frame(cx, handle, |window, cx| {
+            window.click(ids::SEARCH_BUTTON, cx)
+        });
+        cx.run_until_parked();
+        frame(cx, handle, |window, cx| window.input("Commit 2", cx));
+        settle_search(cx);
+        let target = cx.update(|cx| {
+            let search = ui.read(cx).log_search.clone().expect("searching");
+            search.matches[0]
+        });
+        frame(cx, handle, |window, _| {
+            assert!(
+                window.try_find((ids::MESSAGE, target)).is_none(),
+                "the message is hidden"
+            );
+            let row = bounds(window, (ids::LOG_ROW, target));
+            let bar = bounds(window, (ids::MATCH_BAR, target));
+            assert_eq!(
+                (bar.origin.x - row.origin.x).as_f32(),
+                bar_x,
+                "the matching row has the bar, inside the row: {columns:?}"
+            );
+        });
+    }
+}
+
+/// The header's menu: a check mark on every shown column, the only shown column cannot be hidden, a pick changes
+/// the tab's columns and stores them, "Reset columns" goes back to the defaults.
+#[gpui_kit::test]
+fn columns_menu_shows_hides_and_resets(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    let ctx = cx.update(|cx| tab.read(cx).ctx().clone());
+    let ui = ui_of(&tab, cx);
+    // (checked, enabled) per action.
+    let marks = |items: &[MenuItem]| -> Vec<(bool, bool)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { icon, enabled, .. } => Some((icon.is_some(), *enabled)),
+                MenuItem::Separator => None,
+            })
+            .collect()
+    };
+    let items = cx.update(|cx| crate::menus::log::columns(&ctx, cx));
+    assert_eq!(
+        menu_ids(&items),
+        [
+            "log-column-graph",
+            "log-column-message",
+            "log-column-author",
+            "log-column-date",
+            "log-column-sha",
+            "-",
+            "log-columns-reset"
+        ]
+    );
+    assert_eq!(
+        marks(&items),
+        [
+            (true, true),
+            (true, true),
+            (false, true),
+            (true, true),
+            (false, true),
+            (false, false)
+        ],
+        "Graph, Message and Date are checked; the default columns have nothing to reset"
+    );
+    frame(cx, handle, |window, cx| {
+        window.right_click(ids::HEADER_MESSAGE, cx)
+    });
+    frame(cx, handle, |window, cx| {
+        window.click("menu-item-log-column-author", cx)
+    });
+    let columns = cx.update(|cx| ui.read(cx).log_columns);
+    assert_eq!(
+        columns,
+        LogColumns::default().with_shown(LogColumn::Author, true),
+        "the pick shows the Author column"
+    );
+    assert_eq!(
+        stored_columns(&tab, cx),
+        columns,
+        "and stores the columns for the repository"
+    );
+    frame(cx, handle, |window, _| {
+        assert!(
+            window.try_find((ids::AUTHOR, 1usize)).is_some(),
+            "the rows have an author cell"
+        );
+    });
+    let only_message = LogColumns {
+        graph: false,
+        date: false,
+        ..LogColumns::default()
+    };
+    set_columns(&tab, only_message, cx);
+    let items = cx.update(|cx| crate::menus::log::columns(&ctx, cx));
+    assert_eq!(
+        marks(&items)[1],
+        (true, false),
+        "the only shown column cannot be hidden"
+    );
+    frame(cx, handle, |window, cx| {
+        crate::menus::open_context_menu(window, cx, point(px(300.), px(300.)), items);
+    });
+    frame(cx, handle, |window, cx| {
+        window.click("menu-item-log-columns-reset", cx)
+    });
+    assert_eq!(
+        cx.update(|cx| ui.read(cx).log_columns),
+        LogColumns::default(),
+        "Reset columns shows the default columns"
+    );
+    assert!(
+        cx.update(|cx| cx.global::<crate::app::AppState>().repo_prefs.is_empty()),
+        "default columns are not kept in repos.json"
+    );
+}
+
+/// What a tab stored is what the next tab of the same repository opens with (and so does the next start: the
+/// preferences are `repos.json`).
+#[gpui_kit::test]
+fn a_new_tab_of_the_repository_opens_with_its_columns(cx: &mut TestAppContext) {
+    use crate::tab::{PrompterMode, TabId, TabOptions};
+
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    set_columns(&tab, ALL_COLUMNS, cx);
+    frame(cx, handle, |_, _| ());
+    let centre = frame(cx, handle, |window, _| {
+        bounds(window, ids::header_divider(LogColumn::Author)).center()
+    });
+    frame(cx, handle, |window, cx| {
+        window.drag(centre, point(centre.x - px(40.), centre.y), cx);
+    });
+    let columns = cx.update(|cx| tab.read(cx).ctx().ui.read(cx).log_columns);
+    assert!(
+        columns.sha && columns.shares.is_some(),
+        "five columns, resized"
+    );
+    let again = cx
+        .update_window(handle, |_, window, cx| {
+            let path = tab.read(cx).path().clone();
+            cx.new(|cx| {
+                RepoTab::new(
+                    TabId::next(),
+                    crate::backend::handle::TabBackend::Inert(Arc::new(
+                        crate::test_support::InertBackend::default(),
+                    )),
+                    "again".into(),
+                    path,
+                    TabOptions {
+                        watch: false,
+                        prompter: PrompterMode::Refuse,
+                        auto_fetch: false,
+                    },
+                    window,
+                    cx,
+                )
+            })
+        })
+        .expect("window");
+    assert_eq!(
+        cx.update(|cx| again.read(cx).ctx().ui.read(cx).log_columns),
+        columns,
+        "the second tab has the first one's columns and widths"
+    );
 }
 
 // ── uncommitted row (08 §2.8) ───────────────────────────────────────────────────────────────────────
@@ -1944,6 +2336,21 @@ fn date_tooltip_is_absolute_with_time() {
     );
 }
 
+/// The date cell: date and time, never relative, whatever the Date/Time settings say.
+#[test]
+fn row_date_is_the_date_and_time_of_the_commit() {
+    let time = crate::backend::GitTime {
+        seconds: 1_800_000_000,
+        offset_minutes: 0,
+    };
+    assert_eq!(rows::row_date(time, 0), "2027-01-15 08:00");
+    assert_eq!(
+        rows::row_date(time, -9 * 60),
+        "2027-01-14 23:00",
+        "in the viewer's zone"
+    );
+}
+
 #[test]
 fn short_rev_strips_namespaces() {
     use crate::tab::ops::history::short_rev;
@@ -1980,12 +2387,6 @@ fn default_graph_width_fits_the_lanes_within_40_percent() {
         120.,
         "pane not laid out yet"
     );
-    // The drag minimum stays 100 dp whatever the default is.
-    assert_eq!(
-        graph_width_from(210., clamp_padding_from(210., -500.)),
-        100.
-    );
-    assert_eq!(graph_width_from(210., 0.), 210.);
 }
 
 /// A repository with several lanes opens with a graph column wide enough for them.
@@ -2044,10 +2445,11 @@ fn a_second_drag_of_a_wide_graph_starts_from_its_current_width(cx: &mut TestAppC
     frame(cx, handle, |window, _| {
         assert_width(window, ids::HEADER_GRAPH, 210.);
     });
+    let header_divider = ids::header_divider(LogColumn::Graph);
     for (divider, dx, wanted) in [
-        (ids::HEADER_DIVIDER, -100., 110.),
-        (ids::HEADER_DIVIDER, 10., 120.),
-        (ids::LIST_DIVIDER, 15., 135.),
+        (header_divider.clone(), -100., 110.),
+        (header_divider, 10., 120.),
+        (ids::LIST_DIVIDER.into(), 15., 135.),
     ] {
         let centre = frame(cx, handle, |window, _| bounds(window, divider).center());
         frame(cx, handle, |window, cx| {

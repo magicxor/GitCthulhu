@@ -105,6 +105,7 @@ app_icons! {
     Updates => ArrowDownToLine,
     Worktree => FolderTree,
     Lock => Lock,
+    Check => Check,
 }
 
 /// An icon element of `size_dp` (square, in dp so it scales with the UI scale) tinted with `color`.

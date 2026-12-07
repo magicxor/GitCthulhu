@@ -1,6 +1,9 @@
 //! The log view (owned by G4 after G0b; 08 §2, spec 21 §4.2): search bar, header, a bare `uniform_list` of commit
-//! rows with the one-pass graph decoration, the graph divider (header and full height), the horizontal graph
-//! scrollbar, the "Scroll to top" pill and the loading bar.
+//! rows with the one-pass graph decoration, the column dividers (in the header; the graph's one also over the full
+//! height of the list), the horizontal graph scrollbar, the "Scroll to top" pill and the loading bar.
+//!
+//! The columns (`columns.rs`) are per repository: a right click on the header shows and hides them, dragging a
+//! divider resizes its two neighbours, and the tab stores both in the repository's preferences.
 //!
 //! Data comes only from `RepoModel` / `RepoUi` (layout row 0 is always the synthetic uncommitted row; while it is
 //! hidden visible index `v` = layout row `v + 1`). Rows render from `ChunkedRows` by index; there are no per-row
@@ -12,9 +15,9 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, DragMoveEvent, FocusHandle, InteractiveElement as _,
+    App, AppContext as _, Context, DragMoveEvent, ElementId, FocusHandle, InteractiveElement as _,
     IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels,
-    Render, ScrollDelta, ScrollStrategy, ScrollWheelEvent, StatefulInteractiveElement as _,
+    Point, Render, ScrollDelta, ScrollStrategy, ScrollWheelEvent, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, UniformListScrollHandle, Window, div, point,
     px, uniform_list,
 };
@@ -28,10 +31,11 @@ use crate::tab::ui::{RepoUi, Selection};
 use crate::tab::{RepoModelEvent, RepoTabEvent, RepoUiEvent, TabCtx};
 use crate::theme::{ActiveTokens as _, TextStyleExt as _};
 use crate::widgets::scroll::{HorizontalThumbBar, list_scrollbar};
-use crate::widgets::split::DragGhost;
+use crate::widgets::split::{DragGhost, ResizeGesture};
 use crate::widgets::{HeaderBar34, IconButton, LinearProgress, observed};
 
 pub mod chips;
+pub mod columns;
 pub mod graph;
 pub mod paging;
 pub mod rows;
@@ -41,6 +45,7 @@ pub mod search;
 mod tests;
 
 use chips::ChipIndex;
+use columns::{ColumnWidths, LogColumn, LogColumns};
 use graph::{GraphDecoration, LANE_W};
 use rows::{DateCache, Frame, Selected, UncommittedInfo};
 
@@ -61,6 +66,8 @@ gpui_kit::actions!(
 pub mod ids {
     use gpui_kit::ElementId;
 
+    use super::LogColumn;
+
     /// The log view.
     pub const LOG_VIEW: &str = "log-view";
     /// A log row: `(LOG_ROW, layout row index)`.
@@ -69,10 +76,16 @@ pub mod ids {
     pub const HEADER: &str = "log-header";
     /// The header's "Graph" label (width = graph column).
     pub const HEADER_GRAPH: &str = "log-header-graph";
-    /// The header's graph divider handle.
+    /// A header divider handle: see [`header_divider`].
     pub const HEADER_DIVIDER: &str = "log-header-divider";
     /// The header's "Message" label.
     pub const HEADER_MESSAGE: &str = "log-header-message";
+    /// The header's "Author" label.
+    pub const HEADER_AUTHOR: &str = "log-header-author";
+    /// The header's "Date" label.
+    pub const HEADER_DATE: &str = "log-header-date";
+    /// The header's "Sha" label.
+    pub const HEADER_SHA: &str = "log-header-sha";
     /// The header's search button.
     pub const SEARCH_BUTTON: &str = "log-search-button";
     /// The list area below the header.
@@ -93,8 +106,12 @@ pub mod ids {
     pub const NODE: &str = "log-node";
     /// The message text of a row: `(MESSAGE, layout row)`.
     pub const MESSAGE: &str = "log-message";
+    /// The author of a row: `(AUTHOR, layout row)`.
+    pub const AUTHOR: &str = "log-author";
     /// The date of a row: `(DATE, layout row)`.
     pub const DATE: &str = "log-date";
+    /// The short commit id of a row: `(SHA, layout row)`.
+    pub const SHA: &str = "log-sha";
     /// The search match bar of a row: `(MATCH_BAR, layout row)`.
     pub const MATCH_BAR: &str = "log-match-bar";
     /// The label of the uncommitted row.
@@ -120,6 +137,22 @@ pub mod ids {
 
     const CHIP_STRIDE: usize = 64;
 
+    /// The header's label of `column`.
+    pub fn header_cell(column: LogColumn) -> &'static str {
+        match column {
+            LogColumn::Graph => HEADER_GRAPH,
+            LogColumn::Message => HEADER_MESSAGE,
+            LogColumn::Author => HEADER_AUTHOR,
+            LogColumn::Date => HEADER_DATE,
+            LogColumn::Sha => HEADER_SHA,
+        }
+    }
+
+    /// The header's divider handle on the right of the column `left`.
+    pub fn header_divider(left: LogColumn) -> ElementId {
+        (HEADER_DIVIDER, left as usize).into()
+    }
+
     /// Chip `k` (display order) of layout row `row`.
     pub fn chip(row: usize, k: usize) -> ElementId {
         (CHIP, row * CHIP_STRIDE + k.min(CHIP_STRIDE - 1)).into()
@@ -129,18 +162,6 @@ pub mod ids {
     pub fn chip_cloud(row: usize, k: usize) -> ElementId {
         (CHIP_CLOUD, row * CHIP_STRIDE + k.min(CHIP_STRIDE - 1)).into()
     }
-}
-
-/// Width of the graph column for a drag padding on top of `default_w` (08 §2.2, see [`default_graph_width`]):
-/// `max(100, default_w + padding)`.
-pub fn graph_width_from(default_w: f32, padding: f32) -> f32 {
-    (default_w + padding).max(m::GRAPH_MIN_W)
-}
-
-/// The padding accumulator of a column whose default width is `default_w`, clamped so that dragging below the
-/// minimum width leaves no dead zone (fix of 08 §9.3).
-pub fn clamp_padding_from(default_w: f32, padding: f32) -> f32 {
-    padding.max(m::GRAPH_MIN_W - default_w)
 }
 
 /// The default graph width (21 §6 #38): 120 dp, or the width that shows every lane
@@ -161,8 +182,24 @@ pub fn graph_real_width(graph_w: f32, max_lane: Option<u16>) -> f32 {
     graph_w.max(f32::from(lanes) * LANE_W)
 }
 
-/// Drag payload of the graph dividers.
-struct GraphDrag;
+/// The width the columns share in a log pane `pane` dp wide: the rows and the header keep their end padding free.
+fn columns_width(pane: f32) -> f32 {
+    (pane - m::ROW_PAD_END).max(0.)
+}
+
+/// Drag payload of a column divider: the column on its left.
+struct ColumnDrag(LogColumn);
+
+/// Where the text of a column starts, measured from the column's left edge: the header label and the row text line
+/// up.
+fn text_start(column: LogColumn) -> f32 {
+    match column {
+        LogColumn::Graph => m::HEADER_LABEL_PAD,
+        LogColumn::Message => m::CHIPS_PAD_START + m::MESSAGE_PAD_START,
+        LogColumn::Author | LogColumn::Sha => m::CELL_PAD_H,
+        LogColumn::Date => m::DATE_PAD_H,
+    }
+}
 
 /// The log of a repository tab.
 pub struct LogView {
@@ -175,8 +212,8 @@ pub struct LogView {
     hscroll: Pixels,
     /// The largest horizontal scroll of the last frame.
     hscroll_max: Pixels,
-    /// Divider drag: pointer x at the press and the padding then.
-    drag: Option<(Pixels, f32)>,
+    /// Divider drag: pointer x at the press and the column widths then.
+    resize: ResizeGesture<ColumnWidths>,
     paging: paging::Paging,
     search: search::SearchState,
     chips: ChipIndex,
@@ -193,8 +230,8 @@ pub struct LogView {
     row_px: Pixels,
     /// Width of the log pane in pixels as of the last paint (0 = not laid out yet).
     pane_w: Rc<std::cell::Cell<Pixels>>,
-    /// The default graph width of the last frame in dp (the drag clamp depends on it).
-    graph_default: f32,
+    /// The column widths of the last frame in dp (a divider drag starts from them).
+    widths: ColumnWidths,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -227,7 +264,7 @@ impl LogView {
             focus: cx.focus_handle(),
             hscroll: px(0.),
             hscroll_max: px(0.),
-            drag: None,
+            resize: ResizeGesture::default(),
             paging: paging::Paging::default(),
             search: search::SearchState::default(),
             chips: ChipIndex::default(),
@@ -238,7 +275,7 @@ impl LogView {
             anchor: None,
             row_px: px(metrics::SPACED.log_row),
             pane_w: Rc::default(),
-            graph_default: m::GRAPH_DEFAULT_W,
+            widths: ColumnWidths::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -447,32 +484,42 @@ impl LogView {
         }
     }
 
-    fn on_divider_press(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        let padding = self.ctx.ui.read(cx).graph_padding;
-        self.drag = Some((
-            ev.position.x,
-            clamp_padding_from(self.graph_default, padding),
-        ));
-    }
-
-    fn on_divider_drag(&mut self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((press, start)) = self.drag else {
+    fn on_divider_drag(
+        &mut self,
+        left: LogColumn,
+        x: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((press, start)) = self.resize.press else {
             return;
         };
-        let scale = window.rem_size().as_f32() / BASE_REM;
-        let moved = (x - press).as_f32() / scale.max(f32::EPSILON);
-        let padding = clamp_padding_from(self.graph_default, start + moved);
+        let scale = (window.rem_size().as_f32() / BASE_REM).max(f32::EPSILON);
+        let pane = columns_width(self.pane_w.get().as_f32() / scale);
+        let moved = (x.as_f32() - press) / scale;
+        self.resize.last = Some(start);
         self.ctx.ui.update(cx, |ui, cx| {
-            if ui.graph_padding != padding {
-                ui.graph_padding = padding;
-                cx.notify();
-            }
+            let columns = columns::dragged(&ui.log_columns, &start, left, moved, pane);
+            ui.set_log_columns(columns, cx);
         });
     }
 
+    /// A left button release anywhere: stores the columns when it ends a divider drag (not after a plain click).
+    fn on_divider_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The drag is still active while the release is dispatched.
+        let dragged = cx.has_active_drag();
+        if self.resize.finish(dragged).is_some() {
+            self.ctx
+                .with_tab(window, cx, |tab, _, cx| tab.save_log_columns(cx));
+        }
+    }
+
+    /// The divider on the right of the column `left`: dragging it moves width between `left` and the next shown
+    /// column.
     fn divider(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
+        left: LogColumn,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let line = cx.tokens().popup_border();
@@ -487,26 +534,49 @@ impl LogView {
             .child(div().w(dp(m::DIVIDER_LINE_W)).h_full().bg(line))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| this.on_divider_press(ev, cx)),
+                cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                    this.resize = ResizeGesture {
+                        press: Some((ev.position.x.as_f32(), this.widths)),
+                        last: None,
+                    };
+                }),
             )
-            .on_drag(GraphDrag, |_, _, _, cx| cx.new(|_| DragGhost))
-            .on_drag_move::<GraphDrag>(cx.listener(
-                |this, ev: &DragMoveEvent<GraphDrag>, window, cx| {
-                    this.on_divider_drag(ev.event.position.x, window, cx)
+            .on_drag(ColumnDrag(left), |_, _, _, cx| cx.new(|_| DragGhost))
+            // Every divider hears every divider's drag: only the dragged one's column moves.
+            .on_drag_move::<ColumnDrag>(cx.listener(
+                move |this, ev: &DragMoveEvent<ColumnDrag>, window, cx| {
+                    if ev.drag(cx).0 == left {
+                        this.on_divider_drag(left, ev.event.position.x, window, cx)
+                    }
                 },
             ))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                    this.on_divider_release(window, cx)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                    this.on_divider_release(window, cx)
+                }),
             )
     }
 
-    /// An invisible element that records the log pane's width and repaints the view when it changes (the default
-    /// graph width depends on it).
+    /// The header's menu of columns (right click).
+    fn open_columns_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = crate::menus::log::columns(&self.ctx, cx);
+        crate::menus::open_context_menu(window, cx, at, items);
+    }
+
+    /// An invisible element that records the log pane's width and repaints the view when it changes (the column
+    /// widths depend on it).
     fn pane_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cell = self.pane_w.clone();
         let view = cx.entity().downgrade();
@@ -553,47 +623,61 @@ impl LogView {
         }
     }
 
-    fn header(&self, graph_w: f32, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    /// The header: one label per shown column, as wide as the column's cells in the rows, with a divider in front
+    /// of every column but the first. A right click anywhere on it opens the menu of columns.
+    fn header(
+        &self,
+        columns: &LogColumns,
+        widths: &ColumnWidths,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let t = *cx.tokens();
         let weak = cx.entity().downgrade();
-        HeaderBar34::new()
-            .id(ids::HEADER)
-            .child(
-                observed(ids::HEADER_GRAPH)
+        let flexible = columns.flexible();
+        let mut bar = HeaderBar34::new().id(ids::HEADER);
+        let mut left = None;
+        for column in columns.shown() {
+            // The divider takes its 8 dp from the column it stands in.
+            let divider_w = if left.is_some() { m::DIVIDER_W } else { 0. };
+            if let Some(left) = left {
+                bar = bar.child(
+                    self.divider(ids::header_divider(left), left, cx)
+                        .test_support(),
+                );
+            }
+            let label = observed(ids::header_cell(column))
+                .h_full()
+                .flex()
+                .items_center()
+                .pl(dp(text_start(column) - divider_w))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_body2()
+                .text_color(t.on_background)
+                .child(column.label());
+            bar = bar.child(if flexible == Some(column) {
+                label.flex_1().min_w_0()
+            } else {
+                label
                     .flex_none()
-                    .w(dp(graph_w))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(dp(m::HEADER_LABEL_PAD))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_body2()
-                    .text_color(t.on_background)
-                    .child("Graph"),
-            )
-            .child(self.divider(ids::HEADER_DIVIDER, cx).test_support())
-            .child(
-                observed(ids::HEADER_MESSAGE)
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(dp(m::HEADER_LABEL_PAD))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_body2()
-                    .text_color(t.on_background)
-                    .child("Message"),
-            )
+                    .w(dp((widths.get(column) - divider_w).max(0.)))
+            });
+            left = Some(column);
+        }
+        let bar = bar
+            // The rows' end padding, so the columns after the flexible one line up with their cells.
+            .child(div().flex_none().w(dp(m::ROW_PAD_END)))
+            // Over the last column's end rather than beside the columns: the labels span the same width as the rows.
             .child(
                 div()
-                    .flex_none()
-                    .h_full()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
                     .flex()
                     .items_center()
                     .pr(dp(m::HEADER_SEARCH_PAD_END))
+                    .bg(t.tertiary_surface)
                     .child(
                         IconButton::new(ids::SEARCH_BUTTON, AppIcon::Search)
                             .icon_size(metrics::ICON_MD)
@@ -602,7 +686,17 @@ impl LogView {
                                     .ok();
                             }),
                     ),
+            );
+        div()
+            .flex_none()
+            .w_full()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.open_columns_menu(ev.position, window, cx)
+                }),
             )
+            .child(bar)
             .into_any_element()
     }
 
@@ -715,13 +809,9 @@ impl Render for LogView {
                     .find_map(|r| r.commit.as_ref().map(|c| c.id)),
             );
         }
-        let (selection, padding, search_ui) = {
+        let (selection, columns, search_ui) = {
             let ui: &RepoUi = self.ctx.ui.read(cx);
-            (
-                ui.selection.clone(),
-                ui.graph_padding,
-                ui.log_search.clone(),
-            )
+            (ui.selection.clone(), ui.log_columns, ui.log_search.clone())
         };
         self.chips
             .sync(refs.as_ref(), settings.group_branches_with_remotes);
@@ -729,11 +819,22 @@ impl Render for LogView {
         let has_commits = snapshot.as_ref().is_some_and(|s| s.rows.len() > 1);
         let max_lane = has_commits.then(|| snapshot.as_ref().map_or(0, |s| s.max_lane));
         let pane_w = self.pane_w.get().as_f32();
-        let default_w = default_graph_width(max_lane, (pane_w > 0.).then(|| pane_w / scale));
-        self.graph_default = default_w;
-        let graph_w = graph_width_from(default_w, clamp_padding_from(default_w, padding));
+        let pane = (pane_w > 0.).then(|| pane_w / scale);
+        let widths = columns::resolve(
+            &columns,
+            pane.map(columns_width),
+            default_graph_width(max_lane, pane),
+        );
+        self.widths = widths;
+        let show_graph = columns.graph;
+        let graph_w = widths.get(LogColumn::Graph);
         let real_w = graph_real_width(graph_w, max_lane);
-        self.hscroll_max = px((real_w - graph_w).max(0.) * scale);
+        // A hidden graph has nothing to scroll.
+        self.hscroll_max = if show_graph {
+            px((real_w - graph_w).max(0.) * scale)
+        } else {
+            px(0.)
+        };
         self.hscroll = self.hscroll.clamp(px(0.), self.hscroll_max);
         let offset = usize::from(!show);
         let selected = match selection {
@@ -742,9 +843,7 @@ impl Render for LogView {
                 .commit()
                 .map_or(Selected::None, |(id, _)| Selected::Commit(id)),
         };
-        let now = rows::now();
         let date_format = Rc::new(crate::widgets::date::DateFormat::from_settings(&settings));
-        self.dates.begin_frame(now, &date_format);
         let search_frame = self.search.open.then(|| rows::SearchFrame {
             matches: search_ui
                 .as_ref()
@@ -761,6 +860,8 @@ impl Render for LogView {
                 snapshot,
                 offset,
                 show,
+                columns,
+                widths,
                 graph_w,
                 hscroll: self.hscroll,
                 row_h,
@@ -773,16 +874,15 @@ impl Render for LogView {
                     counts: summary_counts(status.as_deref()),
                 },
                 date_format,
-                now,
             })
         });
         let busy = loading || self.paging.is_running();
         let show_pill = self.first_visible() > 0;
         let search_bar = self.search.open.then(|| self.render_search_bar(window, cx));
-        let header = self.header(graph_w, cx);
+        let header = self.header(&columns, &widths, cx);
 
         let list = snapshot.map(|snapshot| {
-            let mut list = uniform_list(
+            let list = uniform_list(
                 ids::LIST,
                 count + pad_rows,
                 cx.processor(move |this, range: Range<usize>, window, cx| {
@@ -804,17 +904,22 @@ impl Render for LogView {
                     items
                 }),
             )
-            .track_scroll(&self.scroll)
-            .with_decoration(GraphDecoration {
-                snapshot,
-                offset,
-                show_uncommitted: show,
-                graph_w: dpx(graph_w, window),
-                hscroll: self.hscroll,
-                lanes: palette.lanes,
-                recorder: None,
-            })
-            .size_full();
+            .track_scroll(&self.scroll);
+            // No graph column, no lines.
+            let list = if show_graph {
+                list.with_decoration(GraphDecoration {
+                    snapshot,
+                    offset,
+                    show_uncommitted: show,
+                    graph_w: dpx(graph_w, window),
+                    hscroll: self.hscroll,
+                    lanes: palette.lanes,
+                    recorder: None,
+                })
+            } else {
+                list
+            };
+            let mut list = list.size_full();
             // A horizontal wheel moves the graph, never the list (`UniformList` has no builder method for this).
             list.style().restrict_scroll_to_axis = Some(true);
             list
@@ -848,24 +953,30 @@ impl Render for LogView {
             .child(div().track_focus(&self.focus).size_0())
             .children(list)
             .child(list_scrollbar(ids::LIST_SCROLLBAR, &self.scroll))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(dp(graph_w))
-                    .child(self.divider(ids::LIST_DIVIDER, cx).test_support()),
+            // Of the dividers only the graph's runs down the list (08 §2.5); the others are in the header.
+            .when(
+                show_graph && columns.next_shown(LogColumn::Graph).is_some(),
+                |area| {
+                    area.child(
+                        div().absolute().top_0().bottom_0().left(dp(graph_w)).child(
+                            self.divider(ids::LIST_DIVIDER, LogColumn::Graph, cx)
+                                .test_support(),
+                        ),
+                    )
+                },
             )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .bottom_0()
-                    .w(dp(graph_w))
-                    .pl(dp(m::HSCROLL_INSET))
-                    .pb(dp(m::HSCROLL_INSET))
-                    .child(hbar),
-            )
+            .when(show_graph, |area| {
+                area.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .w(dp(graph_w))
+                        .pl(dp(m::HSCROLL_INSET))
+                        .pb(dp(m::HSCROLL_INSET))
+                        .child(hbar),
+                )
+            })
             .when(show_pill, |area| area.child(self.scroll_pill(cx)))
             .test_support();
 

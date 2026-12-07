@@ -10,6 +10,7 @@ use indexmap::IndexSet;
 use crate::backend::{
     Against, BlameRev, CommitFile, DiffTarget, FullName, ObjectId, RebasePlan, RelaPath, Status,
 };
+use crate::log_view::columns::LogColumns;
 use crate::settings::Settings;
 use crate::tab::model::RepoModel;
 
@@ -195,8 +196,9 @@ pub struct RepoUi {
     /// commit changes view when its details load; [`Self::diff_target`] takes renames (and the untracked files of
     /// a stash) from it.
     pub commit_files: Option<(ObjectId, Arc<Vec<CommitFile>>)>,
-    /// Extra graph column width in dp; per tab, not persisted (08 §2.2).
-    pub graph_padding: f32,
+    /// The columns of the log. Loaded from the repository's preferences when the tab opens; the tab stores them
+    /// back (`RepoTab::save_log_columns`).
+    pub log_columns: LogColumns,
     /// D0.4 slot (always false in milestone 1).
     pub terminal_visible: bool,
 }
@@ -260,8 +262,16 @@ impl RepoUi {
             unstaged_filter: None,
             commit_files_filter: None,
             commit_files: None,
-            graph_padding: 0.,
+            log_columns: LogColumns::default(),
             terminal_visible: false,
+        }
+    }
+
+    /// Shows the log with `columns`.
+    pub fn set_log_columns(&mut self, columns: LogColumns, cx: &mut Context<Self>) {
+        if self.log_columns != columns {
+            self.log_columns = columns;
+            cx.notify();
         }
     }
 

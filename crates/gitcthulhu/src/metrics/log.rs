@@ -24,6 +24,20 @@ pub const STROKE: f32 = 2.; // 08 §2.1
 /// Offset of the fork and merge horizontals when a row has both.
 pub const FORK_MERGE_OFFSET: f32 = 2.; // 08 §2.9
 
+// columns
+/// Default width of the Author column.
+pub const AUTHOR_DEFAULT_W: f32 = 140.;
+/// Default width of the Date column (fits `2026-12-29 23:59`).
+pub const DATE_DEFAULT_W: f32 = 150.;
+/// Default width of the Sha column.
+pub const SHA_DEFAULT_W: f32 = 100.;
+/// Minimum width of the Message column.
+pub const MESSAGE_MIN_W: f32 = 100.;
+/// Minimum width of the Author, Date and Sha columns.
+pub const COLUMN_MIN_W: f32 = 60.;
+/// Horizontal padding of the text of the Author and Sha cells.
+pub const CELL_PAD_H: f32 = 16.;
+
 // nodes - 08 §2.8, §2.9
 /// The node box (avatar, stash and uncommitted nodes).
 pub const NODE: f32 = 30.; // 08 §2.9

@@ -16,7 +16,7 @@ pub(super) fn register(cx: &mut App) {
         Verb::new(
             "open context menu",
             "open context menu <target> [at <x> <y>]",
-            "Opens a context menu. Targets: log-row <N>, commit <prefix|summary>, branch <name>, remote-branch <remote/name>, \
+            "Opens a context menu. Targets: log-header, log-row <N>, commit <prefix|summary>, branch <name>, remote-branch <remote/name>, \
              tag <name>, stash <index>, remote <name>, submodule <path>, status-file staged|unstaged <path>, \
              commit-file <path>, diff-line, toolbar pull|push|stash",
             open_context_menu,
@@ -86,6 +86,7 @@ fn build_items(
 ) -> Result<Vec<MenuItem>, String> {
     let model = ctx.model.read(cx);
     Ok(match kind {
+        "log-header" => menus::log::columns(ctx, cx),
         "log-row" => {
             let visible: usize = rest
                 .parse()

@@ -1,16 +1,57 @@
-//! The commit-row menu of the log (owned by G4 after G0b; 08 §2.13); calls `menus::extend` at `End`.
+//! The menus of the log: the commit-row menu (owned by G4 after G0b; 08 §2.13), which calls `menus::extend` at
+//! `End`, and the header's menu of columns.
 //!
-//! Gitnuro conditions: "Show status to amend this commit" (+ separator) only on HEAD's row with a clean worktree;
-//! "Rebase interactive" on every row except HEAD's. Gitnuro menus have no disabled items: conditions only add or omit
-//! items.
+//! Gitnuro conditions of the commit-row menu: "Show status to amend this commit" (+ separator) only on HEAD's row
+//! with a clean worktree; "Rebase interactive" on every row except HEAD's. Gitnuro menus have no disabled items:
+//! conditions only add or omit items.
 
 use gpui_kit::App;
 
 use super::{MenuItem, MenuSlot, MenuTarget, extend};
 use crate::backend::{HeadState, ObjectId, StartPoint};
 use crate::icons::AppIcon;
+use crate::log_view::columns::{LogColumn, LogColumns};
+use crate::tab::TabCtx;
 use crate::tab::model::RepoModel;
 use crate::tab::ui::{RepoUiEvent, Selection};
+
+/// The menu of the log header: one item per column, with a check mark while the column is shown, and "Reset
+/// columns" (the default columns with their default widths). Picking an item changes the tab's columns and stores
+/// them for its repository. The item of the only shown column is disabled: the log always has a column.
+pub fn columns(tab: &TabCtx, cx: &App) -> Vec<MenuItem> {
+    let current = tab.ui.read(cx).log_columns;
+    let apply = |id: String, label: &'static str, next: LogColumns| {
+        let tab = tab.clone();
+        MenuItem::action(id, label, move |window, cx| {
+            tab.ui.update(cx, |ui, cx| ui.set_log_columns(next, cx));
+            tab.with_tab(window, cx, |tab, _, cx| tab.save_log_columns(cx));
+        })
+    };
+    let mut items: Vec<MenuItem> = LogColumn::ALL
+        .into_iter()
+        .map(|column| {
+            let shown = current.shows(column);
+            let next = current.with_shown(column, !shown);
+            let item = apply(format!("log-column-{}", column.key()), column.label(), next)
+                .enabled(next != current);
+            if shown {
+                item.with_icon(AppIcon::Check)
+            } else {
+                item
+            }
+        })
+        .collect();
+    items.push(MenuItem::Separator);
+    items.push(
+        apply(
+            "log-columns-reset".to_owned(),
+            "Reset columns",
+            LogColumns::default(),
+        )
+        .enabled(current != LogColumns::default()),
+    );
+    items
+}
 
 /// HEAD's commit, if HEAD is born.
 fn head_commit(model: &RepoModel) -> Option<ObjectId> {

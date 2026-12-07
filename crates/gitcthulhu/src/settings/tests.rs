@@ -310,6 +310,63 @@ fn repo_prefs_roundtrip_and_drop_defaults() {
     assert!(prefs.is_empty(), "default entries are dropped");
 }
 
+#[test]
+fn log_columns_roundtrip_and_a_bad_value_resets_only_the_columns() {
+    use crate::log_view::columns::{ColumnShares, LogColumns};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).expect("mkdir");
+    let columns = LogColumns {
+        author: true,
+        shares: Some(ColumnShares {
+            graph: 0.25,
+            author: 0.125,
+            date: 0.25,
+            sha: 0.,
+        }),
+        ..LogColumns::default()
+    };
+    let mut prefs = RepoPrefs::default();
+    prefs.edit(&repo, |p| p.log_columns = columns);
+    assert_eq!(prefs.len(), 1, "changed columns are stored");
+    let path = dir.path().join("repos.json");
+    prefs.save_to(&path).expect("save");
+    let Loaded::Ok(read) = RepoPrefs::load_from(&path) else {
+        panic!("a saved file must load as Ok");
+    };
+    assert_eq!(
+        read.get(&repo).log_columns,
+        columns,
+        "the columns survive a roundtrip"
+    );
+    prefs.edit(&repo, |p| p.log_columns = LogColumns::default());
+    assert!(prefs.is_empty(), "default columns are not stored");
+
+    let key = serde_json::to_string(&crate::settings::state::canonical(&repo))
+        .expect("a path is a JSON string");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{{key}:{{"signoff":{{"enabled":true,"text":"x"}},"log_columns":["graph",7]}}}}"#
+        ),
+    )
+    .expect("write");
+    let Loaded::Ok(read) = RepoPrefs::load_from(&path) else {
+        panic!("columns that do not fit must not make the file partial");
+    };
+    let pref = read.get(&repo);
+    assert!(
+        pref.signoff.enabled,
+        "the other preferences of the repository are kept"
+    );
+    assert_eq!(
+        pref.log_columns,
+        LogColumns::default(),
+        "only the columns fall back to their defaults"
+    );
+}
+
 #[gpui_kit::test]
 fn settings_update_notifies_and_debounces_the_save(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().expect("temp dir");

@@ -216,7 +216,14 @@ impl RepoTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let model = cx.new(|_| RepoModel::default());
-        let ui = cx.new(|_| RepoUi::new());
+        let log_columns = cx
+            .try_global::<crate::app::AppState>()
+            .map(|state| state.repo_prefs.get(&path).log_columns)
+            .unwrap_or_default();
+        let ui = cx.new(|_| RepoUi {
+            log_columns,
+            ..RepoUi::new()
+        });
         let events = cx.new(|_| TabEvents);
         let ctx = TabCtx {
             id,
@@ -323,6 +330,16 @@ impl RepoTab {
     /// The repository directory the tab was opened with.
     pub fn path(&self) -> &PathBuf {
         &self.path
+    }
+
+    /// Stores the tab's log columns as the columns of its repository (`repos.json`), so the next tab of the
+    /// repository opens with them.
+    pub fn save_log_columns(&mut self, cx: &mut Context<Self>) {
+        let columns = self.ctx.ui.read(cx).log_columns;
+        let path = self.path.clone();
+        crate::app::update_repo_prefs(cx, move |prefs| {
+            prefs.edit(&path, |pref| pref.log_columns = columns)
+        });
     }
 
     /// The region views.

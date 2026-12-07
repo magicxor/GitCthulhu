@@ -1,8 +1,9 @@
 //! Commit rows and the uncommitted row of the log (owned by G4 after G0b; 08 §2.7, §2.8, §2.9 nodes).
 //!
 //! A row is one `div` of the list's row height: the graph cell (selection background, the node element at
-//! `x = 30 × (lane + 1) − 15 − hscroll`, clipped to the graph column) and the message area starting at the graph
-//! width (search match bar, chips, message, date). The lines are painted by the decoration (`graph.rs`).
+//! `x = 30 × (lane + 1) − 15 − hscroll`, clipped to the graph column) and, starting at the graph width, the search
+//! match bar and one cell per shown column (`columns.rs`): message with its chips, author, date, sha. The lines
+//! are painted by the decoration (`graph.rs`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use gpui_kit::{
 };
 
 use super::chips::ChipColors;
+use super::columns::{ColumnWidths, LogColumn, LogColumns};
 use super::graph::{LANE_W, NODE_HALF};
 use super::{LogView, ids};
 use crate::backend::{GitTime, NodeKind, ObjectId};
@@ -71,7 +73,11 @@ pub struct Frame {
     /// 1 while the uncommitted row is hidden.
     pub offset: usize,
     pub show: bool,
-    /// Graph column width in dp.
+    /// The shown columns.
+    pub columns: LogColumns,
+    /// Their widths in dp.
+    pub widths: ColumnWidths,
+    /// Graph column width in dp (0 while the graph is hidden).
     pub graph_w: f32,
     pub hscroll: Pixels,
     /// Row height in dp.
@@ -82,13 +88,22 @@ pub struct Frame {
     /// `Some` while the search bar is open.
     pub search: Option<SearchFrame>,
     pub uncommitted: UncommittedInfo,
+    /// The Date/Time settings (the date tooltip follows them).
     pub date_format: Rc<DateFormat>,
-    pub now: GitTime,
 }
 
 impl Frame {
     fn lane(&self, lane: u16) -> Hsla {
         self.palette.lane(lane)
+    }
+
+    /// Gives the cell of `column` its width: the flexible column takes what the others leave.
+    fn sized<E: gpui_kit::Styled>(&self, column: LogColumn, cell: E) -> E {
+        if self.columns.flexible() == Some(column) {
+            cell.flex_1().min_w_0()
+        } else {
+            cell.flex_none().w(dp(self.widths.get(column)))
+        }
     }
 }
 
@@ -108,39 +123,37 @@ pub fn now() -> GitTime {
     }
 }
 
-fn local_day(seconds: i64, offset_minutes: i32) -> i64 {
-    (seconds + i64::from(offset_minutes) * 60).div_euclid(86_400)
+/// The text of a row's date cell in the zone `offset_minutes`: date and time as `2026-12-29 23:59`. Deviation from
+/// 08 §2.7.2: never relative and independent of the Date/Time settings (those still apply to the tooltip).
+pub fn row_date(time: GitTime, offset_minutes: i32) -> String {
+    let format = DateFormat {
+        use_system: false,
+        custom_pattern: "yyyy-MM-dd".to_owned(),
+        h24: true,
+        relative: false,
+    };
+    format_date(time, time, offset_minutes, &format, true)
 }
 
-/// Row dates formatted once per local day (the text depends only on the day; it changes when "today" or the date
-/// settings change).
+/// Entries the date cache holds before it starts over.
+const DATE_CACHE_CAP: usize = 4096;
+
+/// Row dates formatted once per minute of commit time (the text depends on nothing else).
 #[derive(Default)]
 pub struct DateCache {
-    key: Option<(i64, DateFormat)>,
-    days: HashMap<i64, SharedString>,
+    minutes: HashMap<i64, SharedString>,
 }
 
 impl DateCache {
-    /// Drops the cache when the day or the format changed.
-    pub fn begin_frame(&mut self, now: GitTime, format: &DateFormat) {
-        let today = local_day(now.seconds, now.offset_minutes);
-        let fresh = self
-            .key
-            .as_ref()
-            .is_some_and(|(day, f)| *day == today && f == format);
-        if !fresh {
-            self.days.clear();
-            self.key = Some((today, format.clone()));
+    /// The date text of `time` in local time (see [`row_date`]).
+    pub fn get(&mut self, time: GitTime) -> SharedString {
+        let minute = time.seconds.div_euclid(60);
+        if self.minutes.len() >= DATE_CACHE_CAP && !self.minutes.contains_key(&minute) {
+            self.minutes.clear();
         }
-    }
-
-    /// The date text of `time` (08 §2.7.2: relative, no time).
-    pub fn get(&mut self, time: GitTime, now: GitTime, format: &DateFormat) -> SharedString {
-        let offset = local_offset_minutes(time.seconds);
-        let day = local_day(time.seconds, offset);
-        self.days
-            .entry(day)
-            .or_insert_with(|| format_date(time, now, offset, format, false).into())
+        self.minutes
+            .entry(minute)
+            .or_insert_with(|| row_date(time, local_offset_minutes(time.seconds)).into())
             .clone()
     }
 }
@@ -300,7 +313,9 @@ impl LogView {
                     .children(entries),
             );
         self.row_shell(ix, f.selected == Selected::Uncommitted, f)
-            .child(Self::graph_cell(f).child(node))
+            .when(f.columns.graph, |shell| {
+                shell.child(Self::graph_cell(f).child(node))
+            })
             .child(message)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.ctx
@@ -412,8 +427,7 @@ impl LogView {
         let selected = f.selected == Selected::Commit(id);
         let matched = f.search.as_ref().is_some_and(|s| s.active && s.matches(ix));
         let dimmed = f.search.as_ref().is_some_and(|s| s.active) && !matched;
-        let date = self.dates.get(commit.committer_time, f.now, &f.date_format);
-        let chips = if is_stash {
+        let chips = if is_stash || !f.columns.message {
             None
         } else {
             let list = self.chips.get(&id);
@@ -424,20 +438,93 @@ impl LogView {
             };
             Some(self.render_chips(ix, list, colors, cx))
         };
-        let (time, format) = (commit.committer_time, f.date_format.clone());
-        let date_el = lazy_tooltip(
-            div()
-                .id((ids::DATE, ix))
-                .flex_none()
-                .px(dp(m::DATE_PAD_H))
+        // The vertical scrollbar lies over the row's end: the last column keeps its text clear of it.
+        let last = f.columns.shown().last();
+        let message_cell = f.columns.message.then(|| {
+            f.sized(
+                LogColumn::Message,
+                div()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .overflow_hidden(),
+            )
+            .when(last == Some(LogColumn::Message), |cell| {
+                cell.pr(dp(m::CELL_PAD_H))
+            })
+            .when_some(chips, |cell, chips| {
+                cell.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .pl(dp(m::CHIPS_PAD_START))
+                        .children(chips),
+                )
+            })
+            // Deviation from 08 §2.7.2: a stash row keeps the (empty) chip container's start padding, so its message
+            // lines up with every other row at graphWidth + 24 instead of 16 dp further left.
+            .when(is_stash, |cell| {
+                cell.child(div().flex_none().pl(dp(m::CHIPS_PAD_START)))
+            })
+            .child(
+                div()
+                    .id((ids::MESSAGE, ix))
+                    .flex_1()
+                    .min_w_0()
+                    .pl(dp(m::MESSAGE_PAD_START))
+                    .text_body2()
+                    .text_color(if dimmed {
+                        t.on_background_secondary
+                    } else {
+                        t.on_background
+                    })
+                    .truncate()
+                    .child(commit.summary.clone())
+                    .test_support(),
+            )
+        });
+        // Author, date and sha: one line of secondary text each.
+        let text_cell = |column: LogColumn, id: &'static str, pad: f32, text: SharedString| {
+            f.sized(column, div().id((id, ix)))
+                .px(dp(pad))
                 .text_caption()
                 .text_color(t.on_background_secondary)
-                .whitespace_nowrap()
-                .child(date),
-            move || date_tooltip(time, now(), local_offset_minutes(time.seconds), &format),
-        )
-        .test_support();
-        let message = div()
+                .truncate()
+                .child(text)
+        };
+        let author_cell = f.columns.author.then(|| {
+            let (name, email) = (commit.author_name.clone(), commit.author_email.clone());
+            lazy_tooltip(
+                text_cell(LogColumn::Author, ids::AUTHOR, m::CELL_PAD_H, name.clone()),
+                move || format!("{name} <{email}>"),
+            )
+            .test_support()
+        });
+        let date_cell = f.columns.date.then(|| {
+            let date = self.dates.get(commit.committer_time);
+            let (time, format) = (commit.committer_time, f.date_format.clone());
+            lazy_tooltip(
+                text_cell(LogColumn::Date, ids::DATE, m::DATE_PAD_H, date),
+                move || date_tooltip(time, now(), local_offset_minutes(time.seconds), &format),
+            )
+            .test_support()
+        });
+        let sha_cell = f.columns.sha.then(|| {
+            lazy_tooltip(
+                text_cell(
+                    LogColumn::Sha,
+                    ids::SHA,
+                    m::CELL_PAD_H,
+                    commit.short_id.clone(),
+                ),
+                move || id.to_string(),
+            )
+            .test_support()
+        });
+        let cells = div()
             .absolute()
             .top_0()
             .bottom_0()
@@ -460,43 +547,16 @@ impl LogView {
                         .test_support(),
                 )
             })
-            .when_some(chips, |area, chips| {
-                area.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .pl(dp(m::CHIPS_PAD_START))
-                        .children(chips),
-                )
-            })
-            // Deviation from 08 §2.7.2: a stash row keeps the (empty) chip container's start padding, so its message
-            // lines up with every other row at graphWidth + 24 instead of 16 dp further left.
-            .when(is_stash, |area| {
-                area.child(div().flex_none().pl(dp(m::CHIPS_PAD_START)))
-            })
-            .child(
-                div()
-                    .id((ids::MESSAGE, ix))
-                    .flex_1()
-                    .min_w_0()
-                    .pl(dp(m::MESSAGE_PAD_START))
-                    .text_body2()
-                    .text_color(if dimmed {
-                        t.on_background_secondary
-                    } else {
-                        t.on_background
-                    })
-                    .truncate()
-                    .child(commit.summary.clone())
-                    .test_support(),
-            )
-            .child(date_el);
-        let node = self.render_node(ix, &row.graph, commit, f, window);
+            .children(message_cell)
+            .children(author_cell)
+            .children(date_cell)
+            .children(sha_cell);
+        let node = f.columns.graph.then(|| {
+            Self::graph_cell(f).child(self.render_node(ix, &row.graph, commit, f, window))
+        });
         self.row_shell(ix, selected, f)
-            .child(Self::graph_cell(f).child(node))
-            .child(message)
+            .children(node)
+            .child(cells)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select_commit(id, is_stash, ix, cx);
                 // Up / Down move the selection from here on.

@@ -1,0 +1,25 @@
+# The columns of the log on the "rich" fixture: the default columns (Graph, Message, Date), all five columns with
+# the header's menu, the same columns in a narrower window (default widths: Message gives way), and a log without
+# the graph. Header labels must line up with the cells below them; dates read like 2026-12-29 23:59.
+resize 1280x720
+set theme dark
+open repository rich
+wait idle
+shot columns-01-default
+set log column author on
+set log column sha on
+wait idle
+shot columns-02-all
+open context menu log-header at 600 150
+wait idle
+shot columns-03-menu
+close menu
+resize 1000x720
+wait idle
+shot columns-04-narrow
+resize 1280x720
+set log column graph off
+wait idle
+shot columns-05-no-graph
+set log column graph on
+assert no error

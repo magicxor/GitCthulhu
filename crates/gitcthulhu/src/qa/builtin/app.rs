@@ -7,6 +7,7 @@ use gpui_kit::{App, Keystroke, Window, px, size};
 
 use super::{active_ctx, app_view};
 use crate::backend::RefreshSet;
+use crate::log_view::columns::LogColumn;
 use crate::qa::monitor;
 use crate::qa::session;
 use crate::qa::verbs::{Args, Verb, register_verb};
@@ -154,6 +155,15 @@ pub(super) fn register(cx: &mut App) {
             "set option <name> <value>",
             "Sets a display setting: changes_as_tree, show_diff_with_log, swap_status_panes, diff_full_file, date_relative (on|off), lines_height (spaced|compact)",
             set_option,
+        ),
+    );
+    register_verb(
+        cx,
+        Verb::new(
+            "set log column",
+            "set log column <graph|message|author|date|sha> on|off",
+            "Shows or hides a column of the selected repository's log and stores it, like the log header's menu",
+            set_log_column,
         ),
     );
     register_verb(
@@ -370,6 +380,29 @@ fn set_option(_: &mut Window, cx: &mut App, args: &Args) -> Result<String, Strin
         other => return Err(format!("unknown option '{other}'")),
     }
     Ok(format!("{name} = {value}"))
+}
+
+/// `set log column`.
+fn set_log_column(window: &mut Window, cx: &mut App, args: &Args) -> Result<String, String> {
+    let ctx = active_ctx(cx)?;
+    let name = args.text(0, "column name")?.to_lowercase();
+    let column = LogColumn::ALL
+        .into_iter()
+        .find(|column| column.key() == name)
+        .ok_or_else(|| format!("unknown column '{name}'"))?;
+    let value = args.text(1, "on or off")?.to_lowercase();
+    let shown = match value.as_str() {
+        "on" => true,
+        "off" => false,
+        other => return Err(format!("'{other}' is not on or off")),
+    };
+    let columns = ctx.ui.read(cx).log_columns.with_shown(column, shown);
+    if columns.shows(column) != shown {
+        return Err(format!("{name} is the only shown column"));
+    }
+    ctx.ui.update(cx, |ui, cx| ui.set_log_columns(columns, cx));
+    ctx.with_tab(window, cx, |tab, _, cx| tab.save_log_columns(cx));
+    Ok(format!("{name} {value}"))
 }
 
 /// `1280x720` (also `1280 720`) in logical pixels.

@@ -70,6 +70,7 @@ fn the_verb_table_has_the_documented_verbs(cx: &mut TestAppContext) {
         "open dialog",
         "open settings page",
         "set theme",
+        "set log column",
         "resize",
         "wait idle",
         "wait dialog",
@@ -162,6 +163,42 @@ fn select_log_row_selects_commits_and_the_uncommitted_row(cx: &mut TestAppContex
     );
     let missing = run_line(cx, handle, dir.path(), "select log row 99").expect_err("no such row");
     assert!(missing.contains("99"), "the error names the row: {missing}");
+}
+
+#[gpui_kit::test]
+fn set_log_column_shows_and_hides_columns(cx: &mut TestAppContext) {
+    let (handle, tab, dir) = mount(cx, RepoSeed::linear(2));
+    let author = run_line(cx, handle, dir.path(), "set log column author on");
+    assert_eq!(author, Ok("author on".to_owned()), "the verb reports");
+    for line in [
+        "set log column graph off",
+        "set log column date off",
+        "set log column author off",
+    ] {
+        let result = run_line(cx, handle, dir.path(), line);
+        assert!(result.is_ok(), "{line}: {result:?}");
+    }
+    let last = run_line(cx, handle, dir.path(), "set log column message off")
+        .expect_err("the log keeps a column");
+    assert!(last.contains("only"), "the error says why: {last}");
+    let columns = cx.update(|cx| tab.read(cx).ctx().ui.read(cx).log_columns);
+    assert_eq!(
+        crate::log_view::columns::LogColumn::ALL.map(|column| columns.shows(column)),
+        [false, true, false, false, false],
+        "only Message is left"
+    );
+    let unknown = run_line(cx, handle, dir.path(), "set log column branch on")
+        .expect_err("there is no such column");
+    assert!(
+        unknown.contains("branch"),
+        "the error names the column: {unknown}"
+    );
+    let menu = run_line(cx, handle, dir.path(), "open context menu log-header");
+    assert!(
+        menu.as_ref()
+            .is_ok_and(|report| report.starts_with("7 items")),
+        "five columns, a separator and the reset: {menu:?}"
+    );
 }
 
 #[gpui_kit::test]

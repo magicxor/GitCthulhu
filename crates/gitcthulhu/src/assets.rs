@@ -88,6 +88,7 @@ gpui_kit::assets::icon_assets!(
         Server,
         FolderTree,
         Lock,
+        Check,
     ]
 );
 

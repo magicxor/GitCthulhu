@@ -138,7 +138,8 @@ pub fn row_date(time: GitTime, offset_minutes: i32) -> String {
 /// Entries the date cache holds before it starts over.
 const DATE_CACHE_CAP: usize = 4096;
 
-/// Row dates formatted once per minute of commit time (the text depends on nothing else).
+/// Row dates formatted once per local minute of commit time. The text depends on nothing else, so an entry stays
+/// right when the machine's time zone changes.
 #[derive(Default)]
 pub struct DateCache {
     minutes: HashMap<i64, SharedString>,
@@ -147,13 +148,14 @@ pub struct DateCache {
 impl DateCache {
     /// The date text of `time` in local time (see [`row_date`]).
     pub fn get(&mut self, time: GitTime) -> SharedString {
-        let minute = time.seconds.div_euclid(60);
+        let offset = local_offset_minutes(time.seconds);
+        let minute = (time.seconds + i64::from(offset) * 60).div_euclid(60);
         if self.minutes.len() >= DATE_CACHE_CAP && !self.minutes.contains_key(&minute) {
             self.minutes.clear();
         }
         self.minutes
             .entry(minute)
-            .or_insert_with(|| row_date(time, local_offset_minutes(time.seconds)).into())
+            .or_insert_with(|| row_date(time, offset).into())
             .clone()
     }
 }

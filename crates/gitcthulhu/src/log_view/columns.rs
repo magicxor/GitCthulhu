@@ -266,6 +266,9 @@ pub fn resolve(columns: &LogColumns, pane: Option<f32>, graph_auto: f32) -> Colu
 /// `columns` after the boundary between `left` and the next shown column moved `moved` dp to the right, starting
 /// from the widths `start` in a pane `pane` dp wide. Width moves between those two columns only, and neither gets
 /// narrower than its minimum. Every shown column's share is stored, so all of them scale with the pane from here on.
+///
+/// Nothing changes in a pane too narrow for every minimum: the widths there are the minimums' shares of the pane
+/// whatever the stored shares say, so a drag would store a resize that shows only once the pane is wider.
 pub fn dragged(
     columns: &LogColumns,
     start: &ColumnWidths,
@@ -276,7 +279,8 @@ pub fn dragged(
     let Some(right) = columns.next_shown(left) else {
         return *columns;
     };
-    if pane <= 0. {
+    let minimums: f32 = columns.shown().map(LogColumn::min_width).sum();
+    if pane <= minimums {
         return *columns;
     }
     let both = start.get(left) + start.get(right);
@@ -453,6 +457,30 @@ mod tests {
             widths(&columns, 0.),
             [0.; 5],
             "an empty pane has empty columns"
+        );
+    }
+
+    #[test]
+    fn a_drag_in_a_pane_too_narrow_for_the_minimums_changes_nothing() {
+        let wide = resolve(&ALL_SHOWN, Some(1000.), 120.);
+        let columns = dragged(&ALL_SHOWN, &wide, LogColumn::Graph, 0., 1000.);
+        // 300 dp cannot hold 380 dp of minimums: the widths there do not follow the shares, and a drag has
+        // nothing to show for itself.
+        let start = resolve(&columns, Some(300.), 120.);
+        for moved in [-10., 10.] {
+            assert_eq!(
+                dragged(&columns, &start, LogColumn::Graph, moved, 300.),
+                columns,
+                "a drag by {moved} dp stores nothing"
+            );
+        }
+        // With room for the minimums the drag works again.
+        let start = resolve(&columns, Some(400.), 120.);
+        let after = dragged(&columns, &start, LogColumn::Graph, 10., 400.);
+        assert_eq!(
+            widths(&after, 400.),
+            [110., 110., 60., 60., 60.],
+            "10 dp go from Message to Graph"
         );
     }
 

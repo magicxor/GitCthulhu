@@ -182,6 +182,11 @@ pub fn graph_real_width(graph_w: f32, max_lane: Option<u16>) -> f32 {
     graph_w.max(f32::from(lanes) * LANE_W)
 }
 
+/// The width the columns share in a log pane `pane` dp wide: the rows and the header keep their end padding free.
+fn columns_width(pane: f32) -> f32 {
+    (pane - m::ROW_PAD_END).max(0.)
+}
+
 /// Drag payload of a column divider: the column on its left.
 struct ColumnDrag(LogColumn);
 
@@ -490,7 +495,7 @@ impl LogView {
             return;
         };
         let scale = (window.rem_size().as_f32() / BASE_REM).max(f32::EPSILON);
-        let pane = self.pane_w.get().as_f32() / scale;
+        let pane = columns_width(self.pane_w.get().as_f32() / scale);
         let moved = (x.as_f32() - press) / scale;
         self.resize.last = Some(start);
         self.ctx.ui.update(cx, |ui, cx| {
@@ -815,7 +820,11 @@ impl Render for LogView {
         let max_lane = has_commits.then(|| snapshot.as_ref().map_or(0, |s| s.max_lane));
         let pane_w = self.pane_w.get().as_f32();
         let pane = (pane_w > 0.).then(|| pane_w / scale);
-        let widths = columns::resolve(&columns, pane, default_graph_width(max_lane, pane));
+        let widths = columns::resolve(
+            &columns,
+            pane.map(columns_width),
+            default_graph_width(max_lane, pane),
+        );
         self.widths = widths;
         let show_graph = columns.graph;
         let graph_w = widths.get(LogColumn::Graph);

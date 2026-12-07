@@ -265,6 +265,28 @@ fn graph_width_clamp_and_drag(cx: &mut TestAppContext) {
     });
 }
 
+/// The minimum of the flexible column is the width it is drawn with: the rows' 4 dp end padding is not part of it.
+#[gpui_kit::test]
+fn a_drag_leaves_the_message_its_full_minimum(cx: &mut TestAppContext) {
+    let (handle, _app, _tab) = mount_seeded(cx, RepoSeed::linear(3), DEFAULT_SIZE);
+    let centre = frame(cx, handle, |window, _| {
+        bounds(window, ids::header_divider(LogColumn::Graph)).center()
+    });
+    frame(cx, handle, |window, cx| {
+        window.drag(centre, point(centre.x + px(600.), centre.y), cx);
+    });
+    frame(cx, handle, |window, _| {
+        // Graph 120, Message, Date 150: the Message label is its 100 dp column less the 8 dp divider.
+        assert_width(window, ids::HEADER_MESSAGE, 92.);
+        let o = log_origin(window);
+        assert_width(
+            window,
+            ids::HEADER_GRAPH,
+            o.size.width.as_f32() - 4. - 150. - 100.,
+        );
+    });
+}
+
 /// A press and release on a divider without a move is not a resize: the widths stay automatic.
 #[gpui_kit::test]
 fn a_click_on_a_divider_changes_nothing(cx: &mut TestAppContext) {
@@ -394,7 +416,8 @@ fn resized_columns_keep_their_proportions_when_the_pane_changes(cx: &mut TestApp
             (narrow - (pane - 100.)).abs() <= 0.5,
             "the log pane lost 100 dp: {pane} -> {narrow}"
         );
-        let scaled = |width: f32| (width * narrow / pane).round();
+        // The columns share the pane less the rows' 4 dp end padding.
+        let scaled = |width: f32| (width * (narrow - 4.) / (pane - 4.)).round();
         assert_width(window, ids::HEADER_GRAPH, scaled(200.));
         assert_width(window, (ids::DATE, 1usize), scaled(150.));
         assert_width(window, (ids::SHA, 1usize), scaled(100.));

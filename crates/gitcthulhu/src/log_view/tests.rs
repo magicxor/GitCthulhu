@@ -463,36 +463,40 @@ fn a_hidden_graph_leaves_nothing_of_the_graph(cx: &mut TestAppContext) {
     });
 }
 
-/// The match bar belongs to the row, not to the Message column.
+/// The match bar belongs to the row, not to the Message column: it stands 8 dp after the graph, and at the row's
+/// start when the graph is the only column (there is nothing after the graph then).
 #[gpui_kit::test]
 fn search_marks_matches_while_the_message_is_hidden(cx: &mut TestAppContext) {
-    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(5), DEFAULT_SIZE);
-    set_columns(
-        &tab,
-        LogColumns::default().with_shown(LogColumn::Message, false),
-        cx,
-    );
-    let ui = ui_of(&tab, cx);
-    frame(cx, handle, |window, cx| {
-        window.click(ids::SEARCH_BUTTON, cx)
-    });
-    cx.run_until_parked();
-    frame(cx, handle, |window, cx| window.input("Commit 2", cx));
-    settle_search(cx);
-    let target = cx.update(|cx| {
-        let search = ui.read(cx).log_search.clone().expect("searching");
-        search.matches[0]
-    });
-    frame(cx, handle, |window, _| {
-        assert!(
-            window.try_find((ids::MESSAGE, target)).is_none(),
-            "the message is hidden"
-        );
-        assert!(
-            window.try_find((ids::MATCH_BAR, target)).is_some(),
-            "the matching row still gets the bar"
-        );
-    });
+    let graph_and_date = LogColumns::default().with_shown(LogColumn::Message, false);
+    let graph_only = graph_and_date.with_shown(LogColumn::Date, false);
+    for (columns, bar_x) in [(graph_and_date, 120. + 8.), (graph_only, 8.)] {
+        let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(5), DEFAULT_SIZE);
+        set_columns(&tab, columns, cx);
+        let ui = ui_of(&tab, cx);
+        frame(cx, handle, |window, cx| {
+            window.click(ids::SEARCH_BUTTON, cx)
+        });
+        cx.run_until_parked();
+        frame(cx, handle, |window, cx| window.input("Commit 2", cx));
+        settle_search(cx);
+        let target = cx.update(|cx| {
+            let search = ui.read(cx).log_search.clone().expect("searching");
+            search.matches[0]
+        });
+        frame(cx, handle, |window, _| {
+            assert!(
+                window.try_find((ids::MESSAGE, target)).is_none(),
+                "the message is hidden"
+            );
+            let row = bounds(window, (ids::LOG_ROW, target));
+            let bar = bounds(window, (ids::MATCH_BAR, target));
+            assert_eq!(
+                (bar.origin.x - row.origin.x).as_f32(),
+                bar_x,
+                "the matching row has the bar, inside the row: {columns:?}"
+            );
+        });
+    }
 }
 
 /// The header's menu: a check mark on every shown column, the only shown column cannot be hidden, a pick changes

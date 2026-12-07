@@ -534,19 +534,6 @@ impl LogView {
             .flex()
             .flex_row()
             .items_center()
-            .when(matched, |area| {
-                area.child(
-                    div()
-                        .id((ids::MATCH_BAR, ix))
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(dp(m::MATCH_BAR_START))
-                        .w(dp(m::MATCH_BAR_W))
-                        .bg(t.secondary)
-                        .test_support(),
-                )
-            })
             .children(message_cell)
             .children(author_cell)
             .children(date_cell)
@@ -554,9 +541,29 @@ impl LogView {
         let node = f.columns.graph.then(|| {
             Self::graph_cell(f).child(self.render_node(ix, &row.graph, commit, f, window))
         });
+        // The match bar stands at the start of the columns after the graph. A row that is all graph has none of
+        // those: the bar is then at the row's own start, in front of the first lane.
+        let bar_left = if last == Some(LogColumn::Graph) {
+            0.
+        } else {
+            f.graph_w
+        } + m::MATCH_BAR_START;
         self.row_shell(ix, selected, f)
             .children(node)
             .child(cells)
+            .when(matched, |shell| {
+                shell.child(
+                    div()
+                        .id((ids::MATCH_BAR, ix))
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(dp(bar_left))
+                        .w(dp(m::MATCH_BAR_W))
+                        .bg(t.secondary)
+                        .test_support(),
+                )
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select_commit(id, is_stash, ix, cx);
                 // Up / Down move the selection from here on.

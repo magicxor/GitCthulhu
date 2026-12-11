@@ -271,8 +271,11 @@ pub mod file_credentials {
             _user: &str,
         ) -> keyring::Result<Box<keyring::Credential>> {
             // Turn into hex to make the key guaranteed to be path safe
-            let handle_hex = Sha256::digest(service);
-            let path = self.store.join(format!("{handle_hex:x}"));
+            let handle_hex: String = Sha256::digest(service)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            let path = self.store.join(handle_hex);
             Ok(Box::new(Entry(path)))
         }
 
@@ -424,7 +427,13 @@ pub mod git_credentials {
                 .credentials(&self.handle, None)
                 .map_err(|err| keyring::Error::PlatformFailure(err.into()))?;
             match cascade.invoke(get_action, prompt) {
-                Ok(Some(out)) => Ok(out.identity.password),
+                Ok(Some(out)) => match out.credentials {
+                    gix::sec::identity::Credentials::UsernamePassword { password, .. } => {
+                        Ok(password)
+                    }
+                    // Only a helper that was told the `authtype` capability answers like this, and we don't.
+                    gix::sec::identity::Credentials::Encoded { .. } => Err(keyring::Error::NoEntry),
+                },
                 Ok(None) => Err(keyring::Error::NoEntry),
                 Err(err) => {
                     tracing::debug!(err = ?err, "credential-helper invoke failed - usually this means it wanted to prompt which is disabled");

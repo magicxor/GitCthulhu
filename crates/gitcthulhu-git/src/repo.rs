@@ -250,17 +250,11 @@ impl GitRuntime {
         }
     }
 
-    /// The trust-level dependent options for `gix::discover`.
-    fn gix_trust_mapping(&self) -> gix::sec::trust::Mapping<gix::open::Options> {
+    /// The options `gix::discover` opens a repository with, given the `default` ones of its trust level.
+    fn gix_discover_options(&self, default: gix::open::Options) -> gix::open::Options {
         match &self.config.test_isolation {
-            Some(_) => {
-                let options = self.gix_open_options();
-                gix::sec::trust::Mapping {
-                    full: options.clone(),
-                    reduced: options,
-                }
-            }
-            None => Default::default(),
+            Some(_) => self.gix_open_options(),
+            None => default,
         }
     }
 
@@ -503,7 +497,7 @@ impl Repo {
             path,
             // Like Git: honour GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM.
             gix::discover::upwards::Options::default().apply_environment(),
-            rt.gix_trust_mapping(),
+            |default, _trust| rt.gix_discover_options(default),
         )
         .map_err(|err| map_discover_error(err, path))?;
         Self::from_gix(rt, repo, path)
@@ -727,7 +721,7 @@ fn superproject_of_submodule(
         let superproject = gix::ThreadSafeRepository::discover_opts(
             parent,
             gix::discover::upwards::Options::default().apply_environment(),
-            rt.gix_trust_mapping(),
+            |default, _trust| rt.gix_discover_options(default),
         )
         .ok()?;
         let super_git_dir = absolute_normalized(superproject.git_dir());

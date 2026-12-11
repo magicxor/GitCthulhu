@@ -538,12 +538,9 @@ fn checkout_writes_the_worktree_with_the_configuration_of_the_given_repository()
         let commit = repo.new_commit("init", tree_id, None::<gix::ObjectId>)?;
 
         // A setting that no configuration file has, only the options this repository was opened with.
-        let configured = gix::open_opts(
-            repo.git_dir(),
-            repo.open_options()
-                .clone()
-                .cli_overrides([format!("core.autocrlf={autocrlf}")]),
-        )?;
+        let mut configured = repo.clone();
+        configured
+            .reload_with(|options| options.cli_overrides([format!("core.autocrlf={autocrlf}")]))?;
         safe_checkout_from_head(commit.id, &configured, Default::default())?;
         assert_eq!(
             std::fs::read(configured.workdir().expect("non-bare").join("f.txt"))?.as_bstr(),
@@ -2292,7 +2289,7 @@ fn record_index_stat_with_mtime(
         .expect("tracked");
     index.entries_mut()[position].stat =
         gix::index::entry::Stat::from_fs(&gix::index::fs::Metadata::from_path_no_follow(&path)?)?;
-    index.write(Default::default())?;
+    index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
     Ok(())
 }
 

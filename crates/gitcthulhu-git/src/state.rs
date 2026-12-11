@@ -81,11 +81,11 @@ pub fn has_conflicts(repo: &Repo) -> Result<bool> {
 
 fn head_state(local: &gix::Repository) -> Result<HeadState> {
     let head = local.head().map_err(gix_error)?;
-    Ok(match &head.kind {
-        gix::head::Kind::Unborn(name) => HeadState::Unborn { name: name.clone() },
-        gix::head::Kind::Detached { target, .. } => HeadState::Detached { target: *target },
-        gix::head::Kind::Symbolic(reference) => {
-            let name = reference.name.clone();
+    Ok(match head.detach_repo() {
+        gix::HeadOwned::Unborn(name) => HeadState::Unborn { name },
+        gix::HeadOwned::Detached { target, .. } => HeadState::Detached { target },
+        gix::HeadOwned::Symbolic(reference) => {
+            let name = reference.name;
             let target = local.head_id().map_err(gix_error)?.detach();
             HeadState::Branch { name, target }
         }

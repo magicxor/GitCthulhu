@@ -123,7 +123,7 @@ fn classify_failure(
             .try_find_reference(name.as_bstr())
             .ok()
             .flatten()
-            .map(|r| r.inner.target);
+            .map(|r| r.detach().target);
         if actual != expected {
             return OplogError::ConcurrentModification;
         }

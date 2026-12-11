@@ -971,7 +971,7 @@ fn write_index_change(
         &index_path,
         gix::lock::acquire::Fail::Immediately,
         None,
-        0,
+        gix::fs::SharedPermissions::Umask,
     )
     .map_err(|err| {
         let lock_path = lock_path_of(&index_path);

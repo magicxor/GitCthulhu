@@ -275,7 +275,7 @@ pub fn visualize_tree(tree_id: gix::Id<'_>) -> termtree::Tree<String> {
         fn short_id(id: &gix::hash::oid) -> String {
             id.to_hex_with_len(7).to_string()
         }
-        let repo = id.repo;
+        let repo = id.repo();
         let entry_name =
             |id: &gix::hash::oid, name: Option<(&BStr, gix::object::tree::EntryMode)>| -> String {
                 match name {
@@ -628,7 +628,7 @@ pub fn id_at<'repo>(
         .find_reference(name)
         .expect("statically known reference exists");
     let id = rn.peel_to_id().expect("must be valid reference");
-    (id, rn.inner.name)
+    (id, rn.detach().name)
 }
 
 /// Return the commit by the given `revspec`.

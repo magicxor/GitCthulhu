@@ -361,9 +361,7 @@ fn rows_branch_lock_current(cx: &mut TestAppContext) {
                 w.path.display()
             );
             assert_eq!(
-                window
-                    .try_find(ids::part(row.clone(), "prunable"))
-                    .is_some(),
+                window.try_find(ids::part(row, "prunable")).is_some(),
                 w.prunable,
                 "prunable marker iff prunable ({})",
                 w.path.display()
@@ -1453,7 +1451,7 @@ fn scenario_verbs_drive_real_worktrees(cx: &mut TestAppContext) {
         let (verb, used) = cx
             .update(|cx| lookup(cx, &line.tokens))
             .expect("a verb for the line");
-        let Action::Sync(handler) = verb.action.clone() else {
+        let Action::Sync(handler) = verb.action else {
             continue;
         };
         let args = Args::new(line.tokens[used..].to_vec(), sandbox.clone());
@@ -1525,7 +1523,7 @@ fn scenario_verbs_drive_real_worktrees(cx: &mut TestAppContext) {
         let (verb, used) = cx
             .update(|cx| lookup(cx, &tokens))
             .expect("the worktree add verb");
-        let Action::Sync(handler) = verb.action.clone() else {
+        let Action::Sync(handler) = verb.action else {
             panic!("worktree add is synchronous");
         };
         let args = Args::new(tokens[used..].to_vec(), sandbox.clone());

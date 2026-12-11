@@ -238,7 +238,7 @@ pub fn tool_calling_loop(
 
             tool_response_messages.push(ChatCompletionRequestMessage::Tool(
                 async_openai::types::chat::ChatCompletionRequestToolMessage {
-                    tool_call_id: id.clone(),
+                    tool_call_id: id,
                     content: ChatCompletionRequestToolMessageContent::Text(tool_response_str),
                 },
             ));
@@ -345,7 +345,7 @@ pub fn tool_calling_loop_stream(
             tool_response_messages.push(
                 async_openai::types::chat::ChatCompletionRequestMessage::Tool(
                     async_openai::types::chat::ChatCompletionRequestToolMessage {
-                        tool_call_id: id.clone(),
+                        tool_call_id: id,
                         content: ChatCompletionRequestToolMessageContent::Text(tool_response_str),
                     },
                 ),
@@ -473,7 +473,7 @@ async fn structured_output<T: serde::Serialize + DeserializeOwned + JsonSchema>(
         json_schema: ResponseFormatJsonSchema {
             description: None,
             name: "structured_response".into(),
-            schema: Some(schema_value),
+            schema: schema_value,
             strict: Some(true),
         },
     };

@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 use gitbutler_notify_debouncer::{Debouncer, NoCache, new_debouncer};
 use gix::bstr::ByteSlice as _;
-use notify::{RecommendedWatcher, Watcher};
+use notify::{PathOp, RecommendedWatcher, WatchPathConfig, Watcher};
 use tracing::Level;
 
 use crate::{
@@ -158,43 +158,23 @@ fn setup_watch_plan(
     let mut limit_hit: Option<PathBuf> = None;
     // Start the watcher, but retry if there are transient errors.
     let result = backoff::retry(watch_backoff_policy(), || {
-        let mut paths = debouncer.watcher().paths_mut();
-        let mut add_error: Option<(std::path::PathBuf, notify::Error)> = None;
-        limit_hit = None;
+        let mut ops = Vec::new();
         compute_watch_plan_for_repo(repo, worktree_path, git_dir, linked_git_dirs, |path, mode| {
-            if add_error.is_some() {
-                return Ok(std::ops::ControlFlow::Break(()));
-            }
-            match paths.add(path, mode) {
-                Ok(()) => Ok(std::ops::ControlFlow::Continue(())),
-                Err(err) => match err.kind {
-                    notify::ErrorKind::MaxFilesWatch => {
-                        tracing::warn!(
-                            path = %path.display(),
-                            "OS file watch limit reached; continuing with partial watches. Monitoring coverage may be incomplete until restart."
-                        );
-                        limit_hit = Some(path.to_owned());
-                        Ok(std::ops::ControlFlow::Break(()))
-                    }
-                    _ => {
-                        add_error = Some((path.to_owned(), err));
-                        Ok(std::ops::ControlFlow::Break(()))
-                    }
-                },
-            }
+            ops.push(PathOp::Watch(path.to_owned(), WatchPathConfig::new(mode)));
+            Ok(std::ops::ControlFlow::Continue(()))
         })
         .map_err(|err| backoff::Error::permanent(err.into_boxed_dyn_error()))?;
-
-        if let Some((path, err)) = add_error {
-            return Err(into_backoff_err(err, &path));
+        limit_hit = watch_batch(debouncer, ops, worktree_path)?;
+        if let Some(path) = &limit_hit {
+            tracing::warn!(
+                path = %path.display(),
+                "OS file watch limit reached; continuing with partial watches. Monitoring coverage may be incomplete until restart."
+            );
         }
-
-        match paths.commit() {
-            Ok(()) => Ok(()),
-            Err(err) => Err(into_backoff_err(err, worktree_path))
-        }
+        Ok(())
     })
-        .map_err(backoff_err_to_anyhow).context("Watcher start failed");
+    .map_err(backoff_err_to_anyhow)
+    .context("Watcher start failed");
     if result.is_ok()
         && let Some(path) = limit_hit
     {
@@ -256,34 +236,20 @@ fn watch_common_dir(
 ) -> Result<()> {
     let mut limit_hit: Option<PathBuf> = None;
     let result = backoff::retry(watch_backoff_policy(), || {
-        let mut paths = debouncer.watcher().paths_mut();
-        let mut add_error: Option<(PathBuf, notify::Error)> = None;
-        limit_hit = None;
+        let mut ops = Vec::new();
         let _flow = crate::watch_plan::emit_git_dir_watches(common_dir, &mut |path, mode| {
-            if add_error.is_some() {
-                return Ok(std::ops::ControlFlow::Break(()));
-            }
-            if let Err(err) = paths.add(path, mode) {
-                if matches!(err.kind, notify::ErrorKind::MaxFilesWatch) {
-                    tracing::warn!(
-                        path = %path.display(),
-                        "OS file watch limit reached; continuing with partial watches"
-                    );
-                    limit_hit = Some(path.to_owned());
-                } else {
-                    add_error = Some((path.to_owned(), err));
-                }
-                return Ok(std::ops::ControlFlow::Break(()));
-            }
+            ops.push(PathOp::Watch(path.to_owned(), WatchPathConfig::new(mode)));
             Ok(std::ops::ControlFlow::Continue(()))
         })
         .map_err(|err| backoff::Error::permanent(err.into_boxed_dyn_error()))?;
-        if let Some((path, err)) = add_error {
-            return Err(into_backoff_err(err, &path));
+        limit_hit = watch_batch(debouncer, ops, common_dir)?;
+        if let Some(path) = &limit_hit {
+            tracing::warn!(
+                path = %path.display(),
+                "OS file watch limit reached; continuing with partial watches"
+            );
         }
-        paths
-            .commit()
-            .map_err(|err| into_backoff_err(err, common_dir))
+        Ok(())
     })
     .map_err(backoff_err_to_anyhow)
     .context("failed to watch the common git directory");
@@ -788,11 +754,11 @@ fn unwatch_linked_workdir(
     if !use_watch_plan {
         return;
     }
-    let mut paths = debouncer.watcher().paths_mut();
+    let mut ops = Vec::new();
     dynamically_watched_dirs.retain(|dir| {
         let is_in_workdir = dir.starts_with(&linked.workdir);
         if is_in_workdir {
-            paths.remove(dir).ok();
+            ops.push(PathOp::unwatch(dir));
         }
         !is_in_workdir
     });
@@ -803,13 +769,20 @@ fn unwatch_linked_workdir(
             &linked.git_dir,
             &[],
             |path, _mode| {
-                paths.remove(path).ok();
+                ops.push(PathOp::unwatch(path));
                 Ok(std::ops::ControlFlow::Continue(()))
             },
         )
         .ok();
     }
-    paths.commit().ok();
+    // A batch stops at the first operation that fails, like one for a directory that isn't
+    // watched: go on with the ones after it.
+    while !ops.is_empty() {
+        match debouncer.watcher().update_paths(ops) {
+            Ok(()) => break,
+            Err(err) => ops = err.remaining,
+        }
+    }
 }
 
 /// Watch the directories among the changed `paths` that aren't watched yet, and stop watching those that are gone.
@@ -894,6 +867,26 @@ fn is_interesting_kind(kind: notify::EventKind) -> bool {
         kind,
         notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)
     )
+}
+
+/// Watch what `ops` name as one batch, which `root` stands for in an error no single path caused.
+///
+/// Returns the path at which the operating system's limit of file watches was reached, if it was:
+/// the watches before it are in place, the ones from it on are not.
+fn watch_batch(
+    debouncer: &mut Debouncer<RecommendedWatcher, NoCache>,
+    ops: Vec<PathOp>,
+    root: &Path,
+) -> Result<Option<PathBuf>, backoff::Error<Box<dyn std::error::Error + Send + Sync + 'static>>> {
+    let Err(err) = debouncer.watcher().update_paths(ops) else {
+        return Ok(None);
+    };
+    let path = err.origin.as_ref().map_or(root, PathOp::as_path).to_owned();
+    if matches!(err.source.kind, notify::ErrorKind::MaxFilesWatch) {
+        Ok(Some(path))
+    } else {
+        Err(into_backoff_err(err.source, &path))
+    }
 }
 
 fn into_backoff_err(

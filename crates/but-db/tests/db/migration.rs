@@ -517,7 +517,7 @@ mod util {
         let mut stmt = conn.prepare(&query)?;
 
         let column_count = stmt.column_count();
-        let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let column_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
 
         writeln!(out, "Table: {table_name}")?;
         writeln!(out, "{}", column_names.join(" | "))?;

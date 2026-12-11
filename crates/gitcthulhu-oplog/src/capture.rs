@@ -87,12 +87,12 @@ fn capture_refs(repo: &gix::Repository, scope: Scope) -> anyhow::Result<Captured
     for prefix in ["refs/heads/", "refs/tags/"] {
         for reference in repo.references()?.prefixed(prefix)? {
             let reference = reference.map_err(|err| anyhow::anyhow!(err))?;
-            let (name, value) = ref_value(&reference.inner);
+            let (name, value) = ref_value(reference.inner());
             refs.insert(name, value);
         }
     }
     if let Some(stash) = repo.try_find_reference(STASH_REF)? {
-        let (name, value) = ref_value(&stash.inner);
+        let (name, value) = ref_value(stash.inner());
         refs.insert(name, value);
     }
     let stash_log_path = repo.common_dir().join("logs").join("refs").join("stash");
@@ -126,11 +126,10 @@ fn ref_value(reference: &gix::refs::Reference) -> (FullName, RefValue) {
 }
 
 fn read_head(repo: &gix::Repository) -> anyhow::Result<HeadState> {
-    let head = repo.head()?;
-    Ok(match head.kind {
-        gix::head::Kind::Symbolic(reference) => HeadState::Symbolic(reference.name),
-        gix::head::Kind::Unborn(name) => HeadState::Unborn(name),
-        gix::head::Kind::Detached { target, .. } => HeadState::Detached(target),
+    Ok(match repo.head()?.detach_repo() {
+        gix::HeadOwned::Symbolic(reference) => HeadState::Symbolic(reference.name),
+        gix::HeadOwned::Unborn(name) => HeadState::Unborn(name),
+        gix::HeadOwned::Detached { target, .. } => HeadState::Detached(target),
     })
 }
 

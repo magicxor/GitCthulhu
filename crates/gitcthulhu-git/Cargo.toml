@@ -44,14 +44,14 @@ serde = { workspace = true, optional = true }
 serde_json.workspace = true                                     # trace2 events, rebase plan.json
 tokio = { workspace = true, features = ["rt-multi-thread", "process", "io-util", "time", "sync", "macros", "fs", "net"] }
 tempfile.workspace = true
-chardetng = "0.1.17"                                            # same version as but-core
+chardetng = "1.0.0"                                            # same version as but-core
 encoding_rs.workspace = true                                    # decoding (chardetng's encoding type)
 similar.workspace = true                                        # intra-line word diff
 infer.workspace = true                                          # image sniffing
 lru.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.0", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading",
     "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO",       # Pipes/IO: askpass bin client
 ] }

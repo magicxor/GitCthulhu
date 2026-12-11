@@ -633,12 +633,12 @@ fn decode_lines(content: &[u8]) -> (String, Vec<Range<u32>>) {
     let encoding = if std::str::from_utf8(content).is_ok() {
         encoding_rs::UTF_8
     } else {
-        let mut detector = chardetng::EncodingDetector::new();
+        let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
         detector.feed(
             &content[..content.len().min(64 * 1024)],
             content.len() <= 64 * 1024,
         );
-        detector.guess(None, true)
+        detector.guess(None, chardetng::Utf8Detection::Allow)
     };
     let mut text = String::with_capacity(content.len());
     let mut lines = Vec::new();

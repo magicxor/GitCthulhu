@@ -195,7 +195,7 @@ pub(super) fn register(cx: &mut App) {
                     return Err("missing argument: keystroke".into());
                 }
                 for word in args.raw() {
-                    let keystroke = Keystroke::parse(word)
+                    let keystroke = Keystroke::parse_with_os(word, cx.platform_info().os)
                         .map_err(|e| format!("bad keystroke '{word}': {e}"))?;
                     window.dispatch_keystroke(keystroke, cx);
                 }

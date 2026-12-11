@@ -121,21 +121,18 @@ pub fn open_app_with_cli(
     size: Size<Pixels>,
     cli: Option<std::path::PathBuf>,
 ) -> (AnyWindowHandle, Entity<AppView>) {
-    cx.update(|cx| {
-        let receiver = cx
-            .has_global::<PendingRequests>()
+    let receiver = cx.update(|cx| {
+        cx.has_global::<PendingRequests>()
             .then(|| cx.global_mut::<PendingRequests>().0.take())
             .flatten()
-            .unwrap_or_else(|| {
-                crate::app::install_state(cx, crate::settings::RepoPrefs::default())
-            });
-        gpui_kit::open_window(
-            geometry::window_options(size.width.as_f32(), size.height.as_f32()),
-            cx,
-            move |window, cx| cx.new(|cx| AppView::new(receiver, cli, window, cx)),
-        )
-        .expect("open the test window")
-    })
+            .unwrap_or_else(|| crate::app::install_state(cx, crate::settings::RepoPrefs::default()))
+    });
+    geometry::open_window(
+        cx,
+        size.width.as_f32(),
+        size.height.as_f32(),
+        move |window, cx| cx.new(|cx| AppView::new(receiver, cli, window, cx)),
+    )
 }
 
 /// A seeded tab on the inert backend (operations and reloads recorded; reads never reach a backend), selected in

@@ -85,9 +85,9 @@ Several agents usually work at once, each in its own git worktree outside the ma
 - Dev/test builds carry line tables only for workspace crates and no debug info for dependencies (`[profile.dev]` in
   `Cargo.toml`).
 
-## gpui-kit pitfalls (0.7.3, Windows)
+## gpui-kit pitfalls (0.13.0, Windows)
 
-- gpui-kit is pinned (`=0.7.3`) and the GUI relies on its internals: check APIs against the sources in the cargo
+- gpui-kit is pinned (`=0.13.0`) and the GUI relies on its internals: check APIs against the sources in the cargo
   registry, not a gpui-kit git checkout (it drifts ahead of the release).
 - Platform side effects (clipboard, dialogs, spawning processes, opening URLs, revealing paths) panic on the gpui test
   platform: route them through an injectable services object and record them in tests.
@@ -98,6 +98,11 @@ Several agents usually work at once, each in its own git worktree outside the ma
 - A focused `Input` consumes `ctrl-x` (even with no selection), `home`/`end` and editing chords: shortcuts that must work
   while typing are bound again with a `"<Context> > Input"` predicate; scope single-letter shortcuts to non-input
   contexts. Parse user shortcuts with `KeyBinding::load` (`KeyBinding::new` panics on bad input).
+- `KeyBinding::new` takes explicit modifiers and panics on `secondary-` (Cmd on macOS, Ctrl elsewhere): bind such keys
+  with `actions::key_binding`. `Modifiers::secondary_key`, `Modifiers::secondary` and `Keystroke::unparse` ask for
+  the `App` or its `platform_info().os`.
+- `gpui_kit::open_window` returns a task and opens the window on a later turn of the loop; dropping the task cancels
+  the window. Tests open theirs at once with `test_support::geometry::open_window`.
 - A root `track_focus` steals the focus from an `Input` on any click; `TextView` takes the focus on mouse-down and loses
   it when its row scrolls out of a virtualized list: refocus deliberately.
 - Lists: `uniform_list` for uniform rows, `gpui_kit::list` with `ListState` for variable heights. Never `measure_all()`

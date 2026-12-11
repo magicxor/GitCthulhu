@@ -56,10 +56,11 @@ pub mod ids {
 
 /// Registers the box's key bindings (G5).
 pub fn register(cx: &mut App) {
-    cx.bind_keys([gpui_kit::KeyBinding::new(
+    cx.bind_keys([crate::actions::key_binding(
         "secondary-enter",
         SubmitCommit,
         Some("CommitBox > Input"),
+        cx,
     )]);
 }
 

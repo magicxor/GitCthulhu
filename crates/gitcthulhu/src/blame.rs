@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Font, FontFeatures, FontStyle, FontWeight,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription,
-    UniformListScrollHandle, Window, div, uniform_list,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
+    Render, SharedString, Styled as _, Subscription, UniformListScrollHandle, Window, div,
+    uniform_list,
 };
 
 use crate::app_view::show_toast;
@@ -494,9 +494,10 @@ impl Render for BlameView {
 /// Registers the blame view's key bindings: Ctrl+C (Cmd+C) copies the selected code. Esc is the frame's
 /// `CloseLastView` (the blame is a closeable view).
 pub fn register(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
+    cx.bind_keys([crate::actions::key_binding(
         "secondary-c",
         BlameCopy,
         Some(BLAME_CONTEXT),
+        cx,
     )]);
 }

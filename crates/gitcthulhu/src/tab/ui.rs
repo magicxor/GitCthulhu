@@ -388,7 +388,7 @@ impl RepoUi {
     ) {
         let same_list = self.files.list == Some(list) && !self.files.paths.is_empty();
         let multi = list != FileList::CommitFiles && same_list;
-        if multi && mods.secondary() {
+        if multi && mods.secondary(cx) {
             if !self.files.paths.shift_remove(&path) {
                 self.files.paths.insert(path.clone());
                 self.files.anchor = Some(path);

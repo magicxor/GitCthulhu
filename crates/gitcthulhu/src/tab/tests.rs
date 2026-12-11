@@ -759,22 +759,16 @@ fn escape_in_search_field_closes_search(cx: &mut TestAppContext) {
     }
     let escapes = Rc::new(Cell::new(0));
     let counter = escapes.clone();
-    let (handle, frame) = cx.update(|cx| {
-        gpui_kit::open_window(
-            crate::test_support::geometry::window_options(800., 600.),
-            cx,
-            move |window, cx| {
-                let field = cx.new(|cx| {
-                    crate::widgets::field::SearchField::new("probe-search", "Search", window, cx)
-                });
-                cx.new(|_| Frame {
-                    field,
-                    escapes: counter,
-                })
-            },
-        )
-        .expect("window")
-    });
+    let (handle, frame) =
+        crate::test_support::geometry::open_window(cx, 800., 600., move |window, cx| {
+            let field = cx.new(|cx| {
+                crate::widgets::field::SearchField::new("probe-search", "Search", window, cx)
+            });
+            cx.new(|_| Frame {
+                field,
+                escapes: counter,
+            })
+        });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         let field = frame.read(cx).field.clone();
@@ -840,7 +834,7 @@ fn ancestor_keys_table_matches_bindings(cx: &mut TestAppContext) {
         ANCESTOR_KEYS, expected,
         "the table lists every spec 21 §2.12 binding"
     );
-    let bound = bindings();
+    let bound = cx.update(|cx| bindings(cx));
     let platform_keys: Vec<&(&str, &str)> = ANCESTOR_KEYS
         .iter()
         .filter(|(k, _)| !(cfg!(target_os = "macos") && matches!(*k, "alt-left" | "alt-right")))
@@ -850,7 +844,7 @@ fn ancestor_keys_table_matches_bindings(cx: &mut TestAppContext) {
         platform_keys.len(),
         "one binding per table entry"
     );
-    let processing = processing_bindings();
+    let processing = cx.update(|cx| processing_bindings(cx));
     assert_eq!(
         processing.len(),
         ANCESTOR_KEYS.len(),
@@ -913,7 +907,7 @@ fn click_file_selection_matrix(cx: &mut TestAppContext) {
     let p = |s: &str| RelaPath::from(s);
     let order: Vec<RelaPath> = ["a", "b", "c", "d", "e"].iter().map(|s| p(s)).collect();
     let none = Modifiers::default();
-    let ctrl = Modifiers::secondary_key();
+    let ctrl = cx.update(|cx| Modifiers::secondary_key(cx));
     let shift = Modifiers::shift();
     ui.update(cx, |ui, cx| {
         let selected =
@@ -1360,22 +1354,16 @@ fn click_into_field_keeps_focus_in_frame(cx: &mut TestAppContext) {
             )
         }
     }
-    let (handle, view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            crate::test_support::geometry::window_options(800., 600.),
-            cx,
-            |window, cx| {
-                let field = cx
-                    .new(|cx| crate::widgets::field::OutlinedField::new("probe-field", window, cx));
-                cx.new(|cx| Frame {
-                    outer: cx.focus_handle(),
-                    frame: cx.focus_handle(),
-                    field,
-                })
-            },
-        )
-        .expect("window")
-    });
+    let (handle, view) =
+        crate::test_support::geometry::open_window(cx, 800., 600., |window, cx| {
+            let field =
+                cx.new(|cx| crate::widgets::field::OutlinedField::new("probe-field", window, cx));
+            cx.new(|cx| Frame {
+                outer: cx.focus_handle(),
+                frame: cx.focus_handle(),
+                field,
+            })
+        });
     cx.update_window(handle, |_, window, cx| {
         use crate::widgets::field::BorderState;
         window.render_frame(cx);
@@ -1443,16 +1431,9 @@ impl Render for CachedHost {
 #[gpui_kit::test]
 fn cached_view_hover_updates(cx: &mut TestAppContext) {
     crate::test_support::init_app(cx);
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            crate::test_support::geometry::window_options(800., 600.),
-            cx,
-            |_, cx| {
-                let inner = cx.new(|_| HoverBox);
-                cx.new(|_| CachedHost { inner })
-            },
-        )
-        .expect("window")
+    let (handle, _) = crate::test_support::geometry::open_window(cx, 800., 600., |_, cx| {
+        let inner = cx.new(|_| HoverBox);
+        cx.new(|_| CachedHost { inner })
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1526,20 +1507,14 @@ fn decoration_row_top_matches_rows(cx: &mut TestAppContext) {
     });
     let recorder: PaintRecorder = Rc::new(RefCell::new(Vec::new()));
     let view_recorder = recorder.clone();
-    let (handle, view) = cx.update(|cx| {
-        gpui_kit::open_window(
-            crate::test_support::geometry::window_options(800., 600.),
-            cx,
-            move |_, cx| {
-                cx.new(|_| DecoratedLog {
-                    snapshot,
-                    handle: UniformListScrollHandle::new(),
-                    recorder: view_recorder,
-                })
-            },
-        )
-        .expect("window")
-    });
+    let (handle, view) =
+        crate::test_support::geometry::open_window(cx, 800., 600., move |_, cx| {
+            cx.new(|_| DecoratedLog {
+                snapshot,
+                handle: UniformListScrollHandle::new(),
+                recorder: view_recorder,
+            })
+        });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         view.read(cx)

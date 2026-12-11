@@ -20,7 +20,7 @@ use gpui_kit::{
     ElementInputHandler, EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     FontWeight, HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollWheelEvent, SharedString, Styled as _, Task,
+    ParentElement as _, Pixels, Point, Render, ScrollEvent, SharedString, Styled as _, Task,
     TestSupportExt as _, UTF16Selection, Window, canvas, div, px,
 };
 
@@ -389,7 +389,7 @@ impl TerminalView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if event.button == MouseButton::Left
-            && keys::follows_links(event.modifiers)
+            && keys::follows_links(event.modifiers, cx)
             && let Some(link) = self.link_at(event.position)
         {
             cx.open_url(&link);
@@ -506,7 +506,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let link = position
-            .filter(|_| keys::follows_links(modifiers))
+            .filter(|_| keys::follows_links(modifiers, cx))
             .and_then(|position| self.link_at(position));
         if link != self.link {
             self.link = link;
@@ -609,7 +609,7 @@ impl TerminalView {
     }
 
     /// The wheel scrolls the scrollback (or is reported to a program tracking the mouse), whole lines at a time.
-    fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line = px(f32::from(self.tty.size().cell_height.max(1)));
         self.scrolled += event.delta.pixel_delta(line).y;
         let lines = (self.scrolled / line).trunc();
@@ -752,7 +752,7 @@ impl Render for TerminalView {
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_drop(cx.listener(Self::dropped))
-            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_scroll(cx.listener(Self::scroll))
             .cursor(pointer_style)
             .size_full()
             // Ghostty's default window padding.

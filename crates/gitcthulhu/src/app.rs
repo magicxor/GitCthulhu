@@ -372,12 +372,6 @@ pub fn run() {
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| AppView::new(requests, cli, window, cx))
             });
-            if let Err(err) = &opened {
-                tracing::error!("cannot open the main window: {err}");
-                cx.quit();
-                return;
-            }
-            show_load_notices(cx, notices.clone());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     settings::flush(cx);
@@ -386,12 +380,28 @@ pub fn run() {
                 }
             })
             .detach();
+            // The window opens on a later turn of the loop: what needs it waits for it.
+            let notices = notices.clone();
             #[cfg(feature = "qa")]
-            if let Ok((handle, _)) = &opened {
-                crate::qa::attach(&qa, *handle, cx);
-            }
-            #[cfg(not(feature = "qa"))]
-            cx.activate(true);
+            let qa = qa.clone();
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| {
+                    if let Err(err) = &opened {
+                        tracing::error!("cannot open the main window: {err}");
+                        cx.quit();
+                        return;
+                    }
+                    show_load_notices(cx, notices);
+                    #[cfg(feature = "qa")]
+                    if let Ok((handle, _)) = &opened {
+                        crate::qa::attach(&qa, *handle, cx);
+                    }
+                    #[cfg(not(feature = "qa"))]
+                    cx.activate(true);
+                });
+            })
+            .detach();
         });
 }
 

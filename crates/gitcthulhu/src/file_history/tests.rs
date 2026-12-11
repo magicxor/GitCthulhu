@@ -552,3 +552,86 @@ fn history_diff_supports_selection_and_cut_lines(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// The find shortcut (`secondary-f`) on this platform.
+const FIND: &str = if cfg!(target_os = "macos") {
+    "cmd-f"
+} else {
+    "ctrl-f"
+};
+
+fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    })
+    .expect("window");
+}
+
+fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    cx.update_window(handle, |_, window, cx| window.press(key, cx))
+        .expect("window");
+    frame(cx, handle);
+}
+
+/// Shows the diff of the newest commit of the history and gives the keyboard to the repository frame.
+fn show_first_commit(cx: &mut TestAppContext, handle: AnyWindowHandle, tab: &Entity<RepoTab>) {
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click((ids::HISTORY_ROW, 0usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+    cx.update_window(handle, |_, window, cx| {
+        tab.update(cx, |t, cx| t.focus(window, cx))
+    })
+    .expect("window");
+    frame(cx, handle);
+}
+
+/// Ctrl+F in the file history opens the search of its diff also while the diff does not have the keyboard (the
+/// repository frame has it after a commit of the list was clicked): over the new version, as in the main view.
+#[gpui_kit::test]
+fn ctrl_f_searches_the_history_diff_without_its_focus(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    import_history(&f, 3);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    let view = open(cx, handle, &tab, FILE);
+    let diff = cx.update(|cx| view.read(cx).diff_view().clone());
+
+    // No commit clicked yet: nothing to search, and the log behind the history does not open its search either.
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        tab.update(cx, |t, cx| t.focus(window, cx))
+    })
+    .expect("window");
+    press(cx, handle, FIND);
+    cx.update(|cx| {
+        assert!(!diff.read(cx).search().is_open());
+        assert!(tab.read(cx).ctx().ui.read(cx).log_search.is_none());
+    });
+
+    show_first_commit(cx, handle, &tab);
+    press(cx, handle, FIND);
+    cx.update(|cx| {
+        let search = diff.read(cx).search();
+        assert!(
+            search.is_open(),
+            "Ctrl+F opened the search of the history's diff"
+        );
+        assert_eq!(search.side(), crate::diff::selection::SelSide::Unified);
+        assert!(
+            !tab.read(cx).views().diff.read(cx).search().is_open(),
+            "not the search of the main diff behind the history"
+        );
+    });
+    cx.update_window(handle, |_, window, _| {
+        assert!(
+            window.try_find(crate::diff::ids::SEARCH_PANEL).is_some(),
+            "the panel floats over the history's diff"
+        );
+    })
+    .expect("window");
+}

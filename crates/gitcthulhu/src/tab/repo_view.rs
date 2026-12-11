@@ -234,9 +234,12 @@ impl RepoTab {
     }
 
     /// `Find` (Ctrl+F) when neither the diff nor the log has the focus (they handle it themselves otherwise): the
-    /// shown diff's search over the new version, else the log's search.
+    /// shown diff's search over the new version, else the log's search. The file history shows only its own diff.
     fn on_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.views.history.is_some() {
+        let new_version = crate::diff::selection::SelSide::New;
+        if let Some((_, history)) = &self.views.history {
+            let diff = history.read(cx).diff_view().clone();
+            diff.update(cx, |diff, cx| diff.open_search(new_version, window, cx));
             return;
         }
         let settings = crate::settings::get_or_default(cx);
@@ -246,9 +249,9 @@ impl RepoTab {
         };
         match center {
             CenterContent::LogAndDiff { diff: Some(_), .. } => {
-                self.views.diff.update(cx, |diff, cx| {
-                    diff.open_search(crate::diff::selection::SelSide::New, window, cx)
-                });
+                self.views
+                    .diff
+                    .update(cx, |diff, cx| diff.open_search(new_version, window, cx));
             }
             CenterContent::LogAndDiff {
                 log: true,

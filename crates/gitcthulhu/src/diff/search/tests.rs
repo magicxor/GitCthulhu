@@ -943,6 +943,59 @@ fn the_scan_runs_in_the_background_and_takes_queued_steps(cx: &mut TestAppContex
     );
 }
 
+/// A changed query takes the scan of the query typed before and what waited for it along: those matches never
+/// arrive, and a step asked for them does not move the new query's first match.
+#[gpui_kit::test]
+fn a_new_query_drops_the_scan_of_the_old_one(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    cx.update_window(handle, |_, window, cx| window.input("changed", cx))
+        .expect("window");
+    cx.run_until_parked();
+    // Enter starts the scan of "changed" and waits for it with one step.
+    cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+        .expect("window");
+    let pending = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let search = view.read(cx).search();
+            (search.scan.is_running(), search.steps_pending)
+        })
+    };
+    assert_eq!(pending(cx), (true, 1));
+
+    // Another query before that scan is done.
+    cx.update_window(handle, |_, window, cx| {
+        window.press(SELECT_ALL, cx);
+        window.input("line", cx);
+    })
+    .expect("window");
+    assert_eq!(
+        pending(cx),
+        (false, 0),
+        "the scan of the old query is cancelled and its step forgotten"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        state(&view, cx),
+        (true, SelSide::Unified, 0, 0),
+        "the matches of the old query never arrive"
+    );
+    assert_eq!(query(&view, cx), "line");
+
+    // The pause passes: the new query's scan, with its first match current.
+    cx.executor()
+        .advance_clock(crate::log_view::search::QUERY_DEBOUNCE + Duration::from_millis(1));
+    cx.run_until_parked();
+    let (open, _, index, total) = state(&view, cx);
+    assert!(open && total > 2, "the matches of \"line\": {total}");
+    assert_eq!(index, 1, "the first match is current");
+}
+
 /// Split mode: the search opens over the panel pressed last; from outside the diff it opens over the new version.
 /// Switching to unified mode searches every line.
 #[gpui_kit::test]

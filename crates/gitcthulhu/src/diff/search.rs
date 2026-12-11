@@ -583,6 +583,13 @@ impl DiffView {
         }
         self.search.query = query.clone();
         self.search.generation += 1;
+        // A scan that still runs, and what waits for its matches, belong to the query typed before: its matches
+        // must not arrive (and be scrolled to) during the new query's pause, and a step asked for them must not
+        // move the new query's first match.
+        self.search.scan.cancel();
+        self.search.jump_pending = false;
+        self.search.steps_pending = 0;
+        self.search.reveal = None;
         if query.is_empty() {
             // Clearing the matches is cheap: no pause.
             self.search.debounce = None;

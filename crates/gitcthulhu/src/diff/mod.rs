@@ -413,9 +413,9 @@ impl DiffView {
         &mut self.selection
     }
 
-    /// A load runs.
+    /// A load runs, or the open search still waits for its matches (the QA runner's idle check).
     pub fn is_loading(&self) -> bool {
-        self.loading
+        self.loading || self.search.is_scanning()
     }
 
     /// Read-only views: shows `target` (`None` clears the view). A different target scrolls to the top.

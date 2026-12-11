@@ -9,7 +9,7 @@ use gpui_kit::{
     TestAppContext, px,
 };
 
-use super::{Needle, SearchMatch, find_matches, side_for, step_wrapping};
+use super::{MAX_MATCHES, Needle, SearchMatch, find_matches, side_for, step_wrapping};
 use crate::backend::{CancelToken, DiffTarget, RelaPath};
 use crate::diff::model::{DiffMode, build_doc};
 use crate::diff::rows::highlights;
@@ -136,7 +136,7 @@ fn modified_fixture() -> Fixture {
     fx
 }
 
-fn unstaged_doc(fx: &Fixture, mode: DiffMode) -> crate::diff::model::DiffDoc {
+fn unstaged_doc(fx: &Fixture, path: &str, mode: DiffMode) -> crate::diff::model::DiffDoc {
     let rt = fx.runtime();
     let undo = crate::backend::handle::UndoSettings {
         enabled: false,
@@ -144,12 +144,17 @@ fn unstaged_doc(fx: &Fixture, mode: DiffMode) -> crate::diff::model::DiffDoc {
     };
     let handle = crate::backend::handle::open_repo(&rt, fx.path(), &undo).expect("open");
     let target = DiffTarget::Unstaged {
-        path: RelaPath::from("src/lib.rs"),
+        path: RelaPath::from(path),
         previous_path: None,
     };
     let diff = crate::backend::diff::file_diff(&handle.repo, &target, false, &CancelToken::new())
         .expect("diff");
     build_doc(std::sync::Arc::new(diff), mode, 1, &CancelToken::new())
+}
+
+/// The matches of a whole scan.
+fn matches_of(doc: &crate::diff::model::DiffDoc, side: SelSide, query: &str) -> Vec<SearchMatch> {
+    find_matches(doc, side, query, &CancelToken::new()).matches
 }
 
 fn texts(doc: &crate::diff::model::DiffDoc, matches: &[SearchMatch]) -> Vec<String> {
@@ -164,52 +169,91 @@ fn texts(doc: &crate::diff::model::DiffDoc, matches: &[SearchMatch]) -> Vec<Stri
 #[test]
 fn unified_searches_every_shown_line_and_split_one_side() {
     let fx = modified_fixture();
-    let unified = unstaged_doc(&fx, DiffMode::Unified);
-    let found = find_matches(&unified, SelSide::Unified, "five");
+    let unified = unstaged_doc(&fx, "src/lib.rs", DiffMode::Unified);
+    let found = matches_of(&unified, SelSide::Unified, "five");
     assert_eq!(
         texts(&unified, &found),
         ["FIVE"],
         "the added line matches; the removed 'line 5' does not contain 'five'"
     );
-    let found = find_matches(&unified, SelSide::Unified, "line 5");
+    let found = matches_of(&unified, SelSide::Unified, "line 5");
     assert_eq!(
         found.len(),
         1,
         "the removed line is searched in unified mode too"
     );
     assert!(
-        find_matches(&unified, SelSide::Unified, "line 20").is_empty(),
+        matches_of(&unified, SelSide::Unified, "line 20").is_empty(),
         "lines outside the hunks are not shown, so not searched"
     );
     assert!(
-        find_matches(&unified, SelSide::Unified, "").is_empty(),
+        matches_of(&unified, SelSide::Unified, "").is_empty(),
         "an empty query matches nothing"
     );
 
-    let split = unstaged_doc(&fx, DiffMode::Split);
+    let split = unstaged_doc(&fx, "src/lib.rs", DiffMode::Split);
     assert_eq!(
-        find_matches(&split, SelSide::Old, "changed").len(),
+        matches_of(&split, SelSide::Old, "changed").len(),
         0,
         "the old version has no 'changed'"
     );
-    let new = find_matches(&split, SelSide::New, "changed");
+    let new = matches_of(&split, SelSide::New, "changed");
     assert_eq!(new.len(), 2, "both changed lines are in the new version");
-    assert_eq!(find_matches(&split, SelSide::Old, "line 5").len(), 1);
-    assert_eq!(find_matches(&split, SelSide::New, "line 5").len(), 0);
+    assert_eq!(matches_of(&split, SelSide::Old, "line 5").len(), 1);
+    assert_eq!(matches_of(&split, SelSide::New, "line 5").len(), 0);
     // Context lines are in both versions.
     assert_eq!(
-        find_matches(&split, SelSide::Old, "line 8").len(),
+        matches_of(&split, SelSide::Old, "line 8").len(),
         1,
         "a context line"
     );
     assert_eq!(
-        find_matches(&split, SelSide::New, "line 8").len(),
+        matches_of(&split, SelSide::New, "line 8").len(),
         1,
         "a context line"
     );
     assert!(
         new.windows(2).all(|w| w[0].row < w[1].row),
         "matches are ordered by row"
+    );
+}
+
+/// A scan collects at most `MAX_MATCHES` matches and says that the document has more; a cancelled scan stops.
+#[test]
+fn a_scan_is_bounded_and_cancellable() {
+    let fx = Fixture::new();
+    fx.write("keep.txt", "keep\n");
+    fx.commit_all("init");
+    // 2,100 new lines of 50 letters: 105,000 matches of "a", 2,100 of the whole line.
+    let line = format!("{}\n", "a".repeat(50));
+    fx.write("many.txt", &line.repeat(2_100));
+    let doc = unstaged_doc(&fx, "many.txt", DiffMode::Unified);
+    let found = find_matches(&doc, SelSide::Unified, "a", &CancelToken::new());
+    assert_eq!(
+        found.matches.len(),
+        MAX_MATCHES,
+        "the scan stops at the limit"
+    );
+    assert!(found.capped, "and says that there are more matches");
+    let last = found.matches.last().expect("matches");
+    assert_eq!(
+        (last.row, last.range.clone()),
+        (2_000, 49..50),
+        "the matches are the first ones of the document, in order (row 0 is the hunk header)"
+    );
+    let found = find_matches(&doc, SelSide::Unified, &"A".repeat(50), &CancelToken::new());
+    assert_eq!(
+        (found.matches.len(), found.capped),
+        (2_100, false),
+        "below the limit every match is collected"
+    );
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    assert!(
+        find_matches(&doc, SelSide::Unified, "a", &cancelled)
+            .matches
+            .is_empty(),
+        "a cancelled scan does not walk the document"
     );
 }
 
@@ -737,6 +781,76 @@ fn no_results_disable_the_arrows(cx: &mut TestAppContext) {
     }
     press(cx, handle, "enter");
     assert_eq!(state(&view, cx), (true, SelSide::Unified, 0, 0));
+}
+
+/// The document is scanned in the background, not in the keystroke's own update: the matches arrive later, and
+/// a step asked for meanwhile (Enter right after typing) is taken when they do.
+#[gpui_kit::test]
+fn the_scan_runs_in_the_background_and_takes_queued_steps(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    cx.update_window(handle, |_, window, cx| window.input("changed", cx))
+        .expect("window");
+    cx.run_until_parked();
+    let scan = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let search = view.read(cx).search();
+            (
+                search.debounce.is_some(),
+                search.scan.is_running(),
+                search.is_scanning(),
+            )
+        })
+    };
+    assert_eq!(
+        scan(cx),
+        (true, false, true),
+        "the typed query waits for the pause"
+    );
+    cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+        .expect("window");
+    assert_eq!(
+        scan(cx),
+        (false, true, true),
+        "Enter started the scan, which runs in the background"
+    );
+    assert_eq!(
+        state(&view, cx),
+        (true, SelSide::Unified, 0, 0),
+        "no matches yet"
+    );
+    cx.run_until_parked();
+    assert_eq!(scan(cx), (false, false, false), "the scan finished");
+    assert_eq!(
+        state(&view, cx),
+        (true, SelSide::Unified, 2, 2),
+        "the first match became current and the queued step moved on to the second"
+    );
+    assert!(!cx.update(|cx| view.read(cx).search().capped()));
+
+    // Closing cancels a running scan: its matches never arrive.
+    cx.update_window(handle, |_, window, cx| {
+        window.press(SELECT_ALL, cx);
+        window.input("line", cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+        .expect("window");
+    assert!(scan(cx).1, "a scan of the new query runs");
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .expect("window");
+    cx.run_until_parked();
+    assert_eq!(
+        state(&view, cx),
+        (false, SelSide::Unified, 0, 0),
+        "the closed search has no matches"
+    );
 }
 
 /// Split mode: the search opens over the panel pressed last; from outside the diff it opens over the new version.

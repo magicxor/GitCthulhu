@@ -6,6 +6,9 @@
 //! The side is the pane the search was opened from (the half of the diff pressed last), the new version when the
 //! diff did not have the focus.
 //!
+//! The scan is as long as the document (up to 50 MiB and a million lines), so it runs in the background, is
+//! cancelled by a newer one and collects at most [`MAX_MATCHES`] matches.
+//!
 //! The panel floats over the top right corner of the pane it searches, like an editor's find widget. It is an
 //! occluding popup: presses on it reach neither the rows behind it nor the diff's root, which would take the
 //! keyboard from the field. While it is open the first row keeps free space above it, so a match at the top of the
@@ -29,8 +32,10 @@ use smallvec::SmallVec;
 use super::model::{DiffDoc, DiffMode, DiffRow};
 use super::selection::SelSide;
 use super::{DiffView, Source, ids};
+use crate::backend::CancelToken;
 use crate::icons::{AppIcon, icon};
 use crate::metrics::{self, diff as m, dp};
+use crate::tab::ReadSlot;
 use crate::tab::ui::{CloseableView, RepoUiEvent};
 use crate::theme::{ActiveTokens as _, TextStyleExt as _, Tokens};
 use crate::widgets::TooltipExt as _;
@@ -53,6 +58,14 @@ pub const DIFF_SEARCH_CONTEXT: &str = "DiffSearch";
 /// clear of it.
 const SCROLL_CONTEXT_ROWS: usize = 4;
 
+/// The most matches a scan collects. A document may be 50 MiB and a million lines, where a one-letter query has
+/// millions of matches; beyond this limit the scan stops, the counter reads "N+" and navigation stays within the
+/// collected ones.
+pub const MAX_MATCHES: usize = 100_000;
+
+/// Rows a scan walks between two looks at its cancel token.
+const CANCEL_CHECK_ROWS: usize = 4096;
+
 /// One match: a byte range in the display text of a line, on a row of the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchMatch {
@@ -62,6 +75,15 @@ pub struct SearchMatch {
     pub line: u32,
     /// Byte range in `DiffDoc::texts[line]`, on char boundaries.
     pub range: Range<u32>,
+}
+
+/// The result of a scan.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// The matches by row and offset, at most [`MAX_MATCHES`].
+    pub matches: Vec<SearchMatch>,
+    /// The scan stopped at [`MAX_MATCHES`]: the document has more matches.
+    pub capped: bool,
 }
 
 /// The search state of a diff view.
@@ -77,10 +99,18 @@ pub struct DiffSearch {
     highlight_all: bool,
     /// The matches of `query` in the shown document, by row and offset.
     matches: Vec<SearchMatch>,
+    /// The document has more matches than the collected [`MAX_MATCHES`].
+    capped: bool,
     /// 1-based index of the current match; 0 when there is none.
     index: usize,
     /// The scan of the typed query, waiting for the debounce pause to pass without another keystroke.
     debounce: Option<Task<()>>,
+    /// The scan of the document, in the background: it is as long as the document, which may be 50 MiB.
+    scan: ReadSlot,
+    /// The running scan was asked to make its first match current and scroll to it.
+    jump_pending: bool,
+    /// Previous / next steps asked for while the scan runs; they are taken when its matches arrive.
+    steps_pending: isize,
     /// Counts the typed queries: a pending scan applies only while it is still the latest one.
     generation: u64,
     _input: Option<Subscription>,
@@ -95,8 +125,12 @@ impl Default for DiffSearch {
             query: SharedString::default(),
             highlight_all: false,
             matches: Vec::new(),
+            capped: false,
             index: 0,
             debounce: None,
+            scan: ReadSlot::default(),
+            jump_pending: false,
+            steps_pending: 0,
             generation: 0,
             _input: None,
         }
@@ -122,6 +156,16 @@ impl DiffSearch {
     /// 1-based index of the current match (0 when there is none).
     pub fn index(&self) -> usize {
         self.index
+    }
+
+    /// Whether the document has more matches than the collected [`MAX_MATCHES`].
+    pub fn capped(&self) -> bool {
+        self.capped
+    }
+
+    /// Whether the matches of the typed query are still to come (its scan waits for the pause or runs).
+    pub fn is_scanning(&self) -> bool {
+        self.debounce.is_some() || self.scan.is_running()
     }
 
     /// Whether every match is highlighted.
@@ -172,14 +216,18 @@ pub fn side_for(mode: DiffMode, requested: SelSide) -> SelSide {
 }
 
 /// The matches of `query` (case-insensitive, non-overlapping) in the lines of `doc` shown in column `side`, by row
-/// and offset; empty for an empty query. Hunk headers and fillers are not searched.
-pub fn find_matches(doc: &DiffDoc, side: SelSide, query: &str) -> Vec<SearchMatch> {
+/// and offset, at most [`MAX_MATCHES`]; none for an empty query. Hunk headers and fillers are not searched.
+/// Blocking, as long as the document: views run it in the background. A cancelled scan returns what it has.
+pub fn find_matches(doc: &DiffDoc, side: SelSide, query: &str, cancel: &CancelToken) -> Found {
+    let mut found = Found::default();
     if query.is_empty() {
-        return Vec::new();
+        return found;
     }
     let needle = Needle::new(query);
-    let mut out = Vec::new();
     for (row, r) in doc.rows.iter().enumerate() {
+        if row % CANCEL_CHECK_ROWS == 0 && cancel.is_cancelled() {
+            break;
+        }
         let line = match (*r, side) {
             (DiffRow::Line { line }, SelSide::Unified) => line,
             (
@@ -200,14 +248,20 @@ pub fn find_matches(doc: &DiffDoc, side: SelSide, query: &str) -> Vec<SearchMatc
             continue;
         };
         needle.find_all(text, |range| {
-            out.push(SearchMatch {
+            found.matches.push(SearchMatch {
                 row,
                 line,
                 range: range.start as u32..range.end as u32,
             })
         });
+        // A display line is at most 2,000 bytes, so the overshoot of one line is small.
+        if found.matches.len() > MAX_MATCHES {
+            found.matches.truncate(MAX_MATCHES);
+            found.capped = true;
+            break;
+        }
     }
-    out
+    found
 }
 
 /// A lowercased query.
@@ -349,6 +403,9 @@ impl DiffView {
             self.ctx.ui.update(cx, |ui, cx| ui.push_view(entry, cx));
         }
         if !was_open || side_changed {
+            // The matches shown belong to the other pane.
+            self.search.matches = Vec::new();
+            self.search.capped = false;
             self.search.debounce = None;
             self.apply_query(true, cx);
         }
@@ -442,7 +499,11 @@ impl DiffView {
     fn search_closed(&mut self) {
         self.search.open = false;
         self.search.debounce = None;
+        self.search.scan.cancel();
+        self.search.jump_pending = false;
+        self.search.steps_pending = 0;
         self.search.matches = Vec::new();
+        self.search.capped = false;
         self.search.index = 0;
         self.shift_for_first_row_space(false);
     }
@@ -483,6 +544,9 @@ impl DiffView {
             side => side,
         };
         self.search.side = side_for(mode, requested);
+        // The matches belong to the rows of the document shown before.
+        self.search.matches = Vec::new();
+        self.search.capped = false;
         if self.search.debounce.is_none() {
             self.apply_query(jump, cx);
         }
@@ -522,24 +586,48 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Recomputes the matches of the query; `jump` makes the first match current and scrolls to it, otherwise the
+    /// Scans the document for the query in the background (a newer scan replaces a running one; the matches shown
+    /// stay until the new ones arrive). `jump` makes the first match current and scrolls to it, otherwise the
     /// current index is kept (clamped).
     fn apply_query(&mut self, jump: bool, cx: &mut Context<Self>) {
-        let matches = match self.searchable_doc() {
-            Some(doc) if self.search.open => {
-                find_matches(doc, self.search.side, &self.search.query)
+        self.search.jump_pending |= jump;
+        let doc = match self.searchable_doc() {
+            Some(doc) if self.search.open && !self.search.query.is_empty() => doc.clone(),
+            // Nothing to scan.
+            _ => {
+                self.search.scan.cancel();
+                self.set_matches(Found::default(), cx);
+                return;
             }
-            _ => Vec::new(),
         };
-        self.search.index = if matches.is_empty() {
+        let (side, query) = (self.search.side, self.search.query.clone());
+        self.search.scan.start(
+            cx,
+            |view: &mut Self| &mut view.search.scan,
+            move |cancel| find_matches(&doc, side, &query, cancel),
+            |view: &mut Self, found, cx| view.set_matches(found, cx),
+        );
+        cx.notify();
+    }
+
+    /// The matches of a finished scan: the pending jump and the steps asked for meanwhile are applied to them.
+    fn set_matches(&mut self, found: Found, cx: &mut Context<Self>) {
+        let jump = std::mem::take(&mut self.search.jump_pending);
+        let steps = std::mem::take(&mut self.search.steps_pending);
+        let total = found.matches.len();
+        self.search.index = if total == 0 {
             0
         } else if jump {
             1
         } else {
-            self.search.index.clamp(1, matches.len())
+            self.search.index.clamp(1, total)
         };
-        self.search.matches = matches;
-        if jump {
+        if steps != 0 {
+            self.search.index = step_wrapping(self.search.index, total, steps);
+        }
+        self.search.matches = found.matches;
+        self.search.capped = found.capped;
+        if jump || steps != 0 {
             self.scroll_to_match(cx);
         }
         cx.notify();
@@ -547,9 +635,14 @@ impl DiffView {
 
     /// Moves to the previous (`-1`) or next (`1`) match, wrapping around, and scrolls to it.
     pub fn navigate_search(&mut self, delta: isize, cx: &mut Context<Self>) {
-        // Enter right after typing steps through the typed query's matches, not the previous query's.
+        // Enter right after typing steps through the typed query's matches, not the previous query's: the scan
+        // starts now and the step waits for its matches.
         if self.search.debounce.take().is_some() {
             self.apply_query(true, cx);
+        }
+        if self.search.scan.is_running() {
+            self.search.steps_pending += delta;
+            return;
         }
         self.search.index = step_wrapping(self.search.index, self.search.matches.len(), delta);
         self.scroll_to_match(cx);
@@ -622,8 +715,8 @@ impl DiffView {
         let tokens = *cx.tokens();
         let total = self.search.matches.len();
         let has_query = !self.search.query.is_empty();
-        // While the typed query waits for its scan there is no verdict yet.
-        let no_results = has_query && total == 0 && self.search.debounce.is_none();
+        // While the typed query waits for its matches there is no verdict yet.
+        let no_results = has_query && total == 0 && !self.search.is_scanning();
         let focused = self.search_field_focused(window, cx);
         let border = if no_results {
             tokens.error
@@ -677,7 +770,8 @@ impl DiffView {
             })
             .when(no_results, |c| c.child("No results"))
             .when(total > 0, |c| {
-                c.child(format!("{} of {total}", self.search.index))
+                let more = if self.search.capped { "+" } else { "" };
+                c.child(format!("{} of {total}{more}", self.search.index))
             })
             .test_support();
         let weak = cx.entity().downgrade();

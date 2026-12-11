@@ -552,3 +552,179 @@ fn history_diff_supports_selection_and_cut_lines(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// The find shortcut (`secondary-f`) on this platform.
+const FIND: &str = if cfg!(target_os = "macos") {
+    "cmd-f"
+} else {
+    "ctrl-f"
+};
+
+fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    })
+    .expect("window");
+}
+
+fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    cx.update_window(handle, |_, window, cx| window.press(key, cx))
+        .expect("window");
+    frame(cx, handle);
+}
+
+/// Shows the diff of the newest commit of the history and gives the keyboard to the repository frame.
+fn show_first_commit(cx: &mut TestAppContext, handle: AnyWindowHandle, tab: &Entity<RepoTab>) {
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click((ids::HISTORY_ROW, 0usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+    cx.update_window(handle, |_, window, cx| {
+        tab.update(cx, |t, cx| t.focus(window, cx))
+    })
+    .expect("window");
+    frame(cx, handle);
+}
+
+/// Ctrl+F in the file history opens the search of its diff also while the diff does not have the keyboard (the
+/// repository frame has it after a commit of the list was clicked): over the new version, as in the main view.
+#[gpui_kit::test]
+fn ctrl_f_searches_the_history_diff_without_its_focus(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    import_history(&f, 3);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    let view = open(cx, handle, &tab, FILE);
+    let diff = cx.update(|cx| view.read(cx).diff_view().clone());
+
+    // No commit clicked yet: nothing to search, and the log behind the history does not open its search either.
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        tab.update(cx, |t, cx| t.focus(window, cx))
+    })
+    .expect("window");
+    press(cx, handle, FIND);
+    cx.update(|cx| {
+        assert!(!diff.read(cx).search().is_open());
+        assert!(tab.read(cx).ctx().ui.read(cx).log_search.is_none());
+    });
+
+    show_first_commit(cx, handle, &tab);
+    press(cx, handle, FIND);
+    cx.update(|cx| {
+        let search = diff.read(cx).search();
+        assert!(
+            search.is_open(),
+            "Ctrl+F opened the search of the history's diff"
+        );
+        assert_eq!(search.side(), crate::diff::selection::SelSide::Unified);
+        assert!(
+            !tab.read(cx).views().diff.read(cx).search().is_open(),
+            "not the search of the main diff behind the history"
+        );
+    });
+    cx.update_window(handle, |_, window, _| {
+        assert!(
+            window.try_find(crate::diff::ids::SEARCH_PANEL).is_some(),
+            "the panel floats over the history's diff"
+        );
+    })
+    .expect("window");
+}
+
+/// The search of the history's diff has an Escape entry of its own. Closing it leaves the search of the main diff
+/// behind the history open, and closing the history takes the entry along: none is left for Escape to close
+/// invisibly.
+#[gpui_kit::test]
+fn the_history_diffs_search_has_its_own_escape_entry(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    import_history(&f, 3);
+    f.write(FILE, &revision(99));
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    let ui = cx.update(|cx| tab.read(cx).ctx().ui.clone());
+    let main_diff = cx.update(|cx| tab.read(cx).views().diff.clone());
+    let stack = |cx: &mut TestAppContext| cx.update(|cx| ui.read(cx).views.as_slice().to_vec());
+
+    // The main diff with its search open.
+    cx.update(|cx| {
+        ui.update(cx, |ui, cx| {
+            ui.click_file(
+                crate::tab::ui::FileList::Unstaged,
+                RelaPath::from(FILE),
+                gpui_kit::Modifiers::default(),
+                &[],
+                cx,
+            )
+        });
+    });
+    frame(cx, handle);
+    cx.update_window(handle, |_, window, cx| {
+        main_diff.update(cx, |diff, cx| {
+            diff.open_search(crate::diff::selection::SelSide::New, window, cx)
+        })
+    })
+    .expect("window");
+    frame(cx, handle);
+    let main_open = |cx: &mut TestAppContext| cx.update(|cx| main_diff.read(cx).search().is_open());
+    assert!(main_open(cx));
+    let before = stack(cx);
+    assert_eq!(before.last(), Some(&CloseableView::DiffSearch));
+
+    // The history over it, with the search of its own diff. Only the tab holds the history view: closing the
+    // history drops it.
+    let diff = {
+        let view = open(cx, handle, &tab, FILE);
+        cx.update(|cx| view.read(cx).diff_view().downgrade())
+    };
+    show_first_commit(cx, handle, &tab);
+    let history_open = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            diff.upgrade()
+                .is_some_and(|diff| diff.read(cx).search().is_open())
+        })
+    };
+    let open_history_search = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            diff.update(cx, |diff, cx| {
+                diff.open_search(crate::diff::selection::SelSide::New, window, cx)
+            })
+            .expect("the history's diff exists")
+        })
+        .expect("window");
+        frame(cx, handle);
+        assert!(history_open(cx));
+    };
+    open_history_search(cx);
+    assert_eq!(
+        stack(cx)[before.len()..],
+        [CloseableView::FileHistory, CloseableView::HistoryDiffSearch],
+        "the history and its diff's search are two more entries"
+    );
+
+    // Escape in its field closes only that search.
+    press(cx, handle, "escape");
+    assert!(!history_open(cx), "Escape closed the history diff's search");
+    assert!(
+        main_open(cx),
+        "the search of the main diff behind the history stays open"
+    );
+    assert!(cx.update(|cx| ui.read(cx).history.is_some()));
+
+    // Closing the history with its X while its diff's search is open leaves no entry behind.
+    open_history_search(cx);
+    cx.update_window(handle, |_, window, cx| window.click(ids::HISTORY_CLOSE, cx))
+        .expect("window");
+    frame(cx, handle);
+    assert!(cx.update(|cx| ui.read(cx).history.is_none()));
+    assert!(diff.upgrade().is_none(), "the history's diff is gone");
+    assert_eq!(
+        stack(cx),
+        before,
+        "only the main diff and its search are left for Escape"
+    );
+    assert!(main_open(cx));
+}

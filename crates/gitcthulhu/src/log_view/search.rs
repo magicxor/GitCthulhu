@@ -304,10 +304,13 @@ impl LogView {
         }
     }
 
-    /// Scrolls layout row `ix` into view (to the top) unless it is visible already.
+    /// Scrolls layout row `ix` to the middle of the list unless it is fully visible already: stepping through
+    /// matches that are on screen only moves the highlight of the current one.
     fn scroll_to_layout_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.visible_index(ix, cx) {
-            self.scroll.scroll_to_item(v, ScrollStrategy::Top);
+            if !self.row_fully_visible(v) {
+                self.scroll.scroll_to_item(v, ScrollStrategy::Center);
+            }
             cx.notify();
         }
     }
@@ -488,6 +491,10 @@ impl LogView {
             })
             .on_action(cx.listener(|this, _: &LogSearchNext, _, cx| this.navigate(1, cx)))
             .on_action(cx.listener(|this, _: &LogSearchPrev, _, cx| this.navigate(-1, cx)))
+            // Ctrl+F in the field (the list handles it while the list has the focus).
+            .on_action(cx.listener(|this, _: &crate::actions::Find, window, cx| {
+                this.open_search(window, cx)
+            }))
             .child(field)
             .child(
                 div()

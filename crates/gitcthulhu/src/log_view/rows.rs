@@ -50,6 +50,8 @@ pub struct SearchFrame {
     /// The query is not empty: matches get the bar, other rows are dimmed (an empty query dims nothing, fix of
     /// 08 §9.4).
     pub active: bool,
+    /// Layout row of the current match (the one previous / next moved to): its whole row is highlighted.
+    pub current: Option<usize>,
 }
 
 impl SearchFrame {
@@ -428,6 +430,10 @@ impl LogView {
         let is_stash = is_stash_row(row);
         let selected = f.selected == Selected::Commit(id);
         let matched = f.search.as_ref().is_some_and(|s| s.active && s.matches(ix));
+        let current = f
+            .search
+            .as_ref()
+            .is_some_and(|s| s.active && s.current == Some(ix));
         let dimmed = f.search.as_ref().is_some_and(|s| s.active) && !matched;
         let chips = if is_stash || !f.columns.message {
             None
@@ -551,6 +557,17 @@ impl LogView {
             f.graph_w
         } + m::MATCH_BAR_START;
         self.row_shell(ix, selected, f)
+            // Under the cells, over the row's own (selected, hover) background.
+            .when(current, |shell| {
+                shell.child(
+                    div()
+                        .id((ids::MATCH_CURRENT, ix))
+                        .absolute()
+                        .inset_0()
+                        .bg(t.search_match())
+                        .test_support(),
+                )
+            })
             .children(node)
             .child(cells)
             .when(matched, |shell| {

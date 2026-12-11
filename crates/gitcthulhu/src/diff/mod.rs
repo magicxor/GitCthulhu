@@ -13,10 +13,12 @@ use std::time::Duration;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, list, px,
+    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    list, px,
 };
 
+use crate::actions::{CloseLastView, Find};
 use crate::backend::{
     ByteSlice as _, DiffTarget, GitError, GitErrorKind, LineSelection, RefreshSet, RelaPath,
     SelectionRequest,
@@ -34,10 +36,12 @@ pub mod highlight;
 pub mod model;
 pub mod other;
 pub mod rows;
+pub mod search;
 pub mod selection;
 
 use model::{Anchor, Controls, DiffDoc, DiffMode};
-use selection::DiffSelection;
+use search::DiffSearch;
+use selection::{DiffSelection, SelSide};
 
 /// Element ids of the diff view. Row-level ids are tuples `(id, row index)`.
 pub mod ids {
@@ -115,6 +119,24 @@ pub mod ids {
     pub const IMAGE_NEW: &str = "diff-image-new";
     /// Submodule view.
     pub const SUBMODULE: &str = "diff-submodule";
+    /// The header's search button.
+    pub const SEARCH_BUTTON: &str = "diff-search-button";
+    /// The floating search panel.
+    pub const SEARCH_PANEL: &str = "diff-search-panel";
+    /// The first row with the free space above it that the open search panel floats over.
+    pub const SEARCH_TOP_SPACE: &str = "diff-search-top-space";
+    /// The search panel's text field.
+    pub const SEARCH_FIELD: &str = "diff-search-field";
+    /// The search panel's match counter ("2 of 19", "No results").
+    pub const SEARCH_COUNTER: &str = "diff-search-counter";
+    /// The search panel's previous-match arrow.
+    pub const SEARCH_PREV: &str = "diff-search-prev";
+    /// The search panel's next-match arrow.
+    pub const SEARCH_NEXT: &str = "diff-search-next";
+    /// The search panel's close button.
+    pub const SEARCH_CLOSE: &str = "diff-search-close";
+    /// The search panel's "Highlight all matches" toggle.
+    pub const SEARCH_HIGHLIGHT_ALL: &str = "diff-search-highlight-all";
     /// "Open submodule".
     pub const OPEN_SUBMODULE: &str = "diff-open-submodule";
 }
@@ -186,6 +208,8 @@ struct Frame {
     number_pad: Pixels,
     /// Height of one unwrapped line.
     line_h: Pixels,
+    /// Height the open search panel covers at the top of the list (`m::SEARCH_INSET`).
+    search_inset: Pixels,
 }
 
 /// The settings the view reacts to.
@@ -216,6 +240,9 @@ pub struct DiffView {
     generation: u64,
     list: ListState,
     selection: DiffSelection,
+    search: DiffSearch,
+    /// Split mode: the panel (old or new side) pressed last; the search opens over it.
+    active_side: Option<SelSide>,
     seen: Seen,
     rem_size: Pixels,
     frame: Frame,
@@ -256,9 +283,17 @@ impl DiffView {
         if self.wanted.is_none() {
             return;
         }
+        let top: &[CloseableView] = if self.search.open {
+            // Focusing the search field must not put the diff above its search (Escape closes the search first).
+            &[CloseableView::Diff, CloseableView::DiffSearch]
+        } else {
+            &[CloseableView::Diff]
+        };
         self.ctx.ui.update(cx, |ui, cx| {
-            if ui.views.as_slice().last() != Some(&CloseableView::Diff) {
-                ui.push_view(CloseableView::Diff, cx);
+            if !ui.views.as_slice().ends_with(top) {
+                for view in top {
+                    ui.push_view(*view, cx);
+                }
             }
         });
     }
@@ -278,7 +313,17 @@ impl DiffView {
                     RepoUiEvent::FilesChanged
                     | RepoUiEvent::SelectionChanged
                     | RepoUiEvent::CenterChanged => this.sync_target(cx),
-                    RepoUiEvent::ViewStackChanged | RepoUiEvent::TogglesChanged => {}
+                    RepoUiEvent::ViewStackChanged => this.on_view_stack_changed(cx),
+                    RepoUiEvent::TogglesChanged => {}
+                },
+            ));
+        } else {
+            subscriptions.push(cx.subscribe(
+                &ctx.ui,
+                |this: &mut Self, _, ev: &RepoUiEvent, cx| {
+                    if *ev == RepoUiEvent::ViewStackChanged {
+                        this.on_view_stack_changed(cx);
+                    }
                 },
             ));
         }
@@ -303,6 +348,7 @@ impl DiffView {
         );
         subscriptions
             .push(cx.observe_global::<SettingsGlobal>(|this: &mut Self, cx| this.on_settings(cx)));
+        subscriptions.push(cx.on_release(Self::on_release));
         let rem_size = px(metrics::BASE_REM);
         let line_h = rem_size * (m::LINE_H / metrics::BASE_REM);
         let selection = DiffSelection::new(cx);
@@ -325,6 +371,8 @@ impl DiffView {
             list: ListState::new(0, ListAlignment::Top, px(m::LIST_OVERDRAW))
                 .with_uniform_item_height(line_h),
             selection,
+            search: DiffSearch::default(),
+            active_side: None,
             seen: seen_settings(cx),
             rem_size,
             frame: Frame {
@@ -332,6 +380,7 @@ impl DiffView {
                 advance: px(0.),
                 number_pad: px(0.),
                 line_h,
+                search_inset: rem_size * (m::SEARCH_INSET / metrics::BASE_REM),
             },
             image_cells: Default::default(),
             _subscriptions: subscriptions,
@@ -364,9 +413,9 @@ impl DiffView {
         &mut self.selection
     }
 
-    /// A load runs.
+    /// A load runs, or the open search still waits for its matches (the QA runner's idle check).
     pub fn is_loading(&self) -> bool {
-        self.loading
+        self.loading || self.search.is_scanning()
     }
 
     /// Read-only views: shows `target` (`None` clears the view). A different target scrolls to the top.
@@ -402,6 +451,14 @@ impl DiffView {
         }
         let wanted = self.wanted_from_selection(cx);
         self.apply_wanted(wanted, cx);
+        // Selecting another file puts the diff on top of the view stack: its open search stays above it.
+        if self.search.open {
+            self.ctx.ui.update(cx, |ui, cx| {
+                if ui.views.as_slice().last() == Some(&CloseableView::Diff) {
+                    ui.push_view(CloseableView::DiffSearch, cx);
+                }
+            });
+        }
     }
 
     fn apply_wanted(&mut self, wanted: Option<Wanted>, cx: &mut Context<Self>) {
@@ -410,7 +467,9 @@ impl DiffView {
         }
         self.wanted = wanted;
         self.error = None;
+        self.active_side = None;
         if self.wanted.is_none() {
+            self.hide_search(cx);
             self.load_slot.cancel();
             self.build_slot.cancel();
             self.syntax_slot.cancel();
@@ -564,6 +623,7 @@ impl DiffView {
                     anchor,
                     cx,
                 );
+                self.refresh_search(reset, cx);
                 self.start_full_highlight(cx);
                 self.ensure_mode(cx);
             }
@@ -606,6 +666,7 @@ impl DiffView {
             {
                 tracing::debug!("diff target vanished: {err}");
                 self.loaded = None;
+                self.hide_search(cx);
                 self.syntax_slot.cancel();
                 self.stale = false;
                 self.selection.clear(cx);
@@ -614,6 +675,7 @@ impl DiffView {
             _ => {
                 tracing::warn!("diff load failed: {err}");
                 self.loaded = None;
+                self.hide_search(cx);
                 self.syntax_slot.cancel();
                 self.stale = false;
                 self.selection.clear(cx);
@@ -689,6 +751,7 @@ impl DiffView {
                     anchor,
                     cx,
                 );
+                this.refresh_search(false, cx);
                 cx.notify();
             },
         );
@@ -775,10 +838,12 @@ impl DiffView {
             advance,
             number_pad: metrics::dpx(m::NUMBER_PAD_START + m::NUMBER_PAD_END, window),
             line_h: metrics::dpx(m::LINE_H, window),
+            search_inset: metrics::dpx(m::SEARCH_INSET, window),
         };
     }
 
-    fn render_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search_panel = self.render_search_panel(window, cx);
         let Some(loaded) = &self.loaded else {
             return div().into_any_element();
         };
@@ -807,6 +872,8 @@ impl DiffView {
                     ids::SCROLLBAR,
                     &self.list,
                 ))
+                // Last: the search panel floats over the rows.
+                .children(search_panel)
                 .into_any_element(),
             _ => other::render_other(self, &diff, cx),
         }
@@ -822,6 +889,7 @@ impl Focusable for DiffView {
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compute_frame(window, cx);
+        self.settle_reveal(window);
         let tokens = *cx.tokens();
         let show_header = self.source == Source::Selection;
         let root = div()
@@ -838,6 +906,20 @@ impl Render for DiffView {
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::top))
             .on_action(cx.listener(Self::bottom))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.on_find(window, cx)))
+            // Escape while the diff has the keyboard and its search is open: the search closes and the keyboard
+            // stays in the diff (the repository frame would take it), so the next Ctrl+F opens the same pane.
+            .on_action(cx.listener(|this, _: &CloseLastView, window, cx| {
+                if this.search.is_open() {
+                    this.close_search(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            // The capture phase sees presses on text cells too (they start a selection).
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev.position)),
+            )
             // Clicks on gutters and headers focus the diff too, so copy and select all reach it.
             .on_mouse_down(
                 MouseButton::Left,
@@ -856,7 +938,7 @@ impl Render for DiffView {
                 .when_some(error, |r, error| r.child(other::error_view(error, cx)))
         } else if self.loaded.is_some() {
             root.when(show_header, |r| r.child(header::render(self, cx)))
-                .child(self.render_body(cx))
+                .child(self.render_body(window, cx))
         } else {
             root
         };
@@ -994,6 +1076,16 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("pagedown", DiffPageDown, ctx),
         KeyBinding::new("home", DiffTop, ctx),
         KeyBinding::new("end", DiffBottom, ctx),
+        KeyBinding::new(
+            "enter",
+            search::DiffSearchNext,
+            Some(search::DIFF_SEARCH_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-enter",
+            search::DiffSearchPrev,
+            Some(search::DIFF_SEARCH_CONTEXT),
+        ),
     ]);
 }
 

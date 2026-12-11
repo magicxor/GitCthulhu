@@ -15,7 +15,10 @@
   cannot change the source halfway, and a cargo in this worktree (rust-analyzer started by an
   editor or a language-server tool, for one) waits for the copy. robocopy is tied to the pwsh that
   holds the locks (a job object), so it stops when that pwsh is killed. A target\ that such a cargo has
-  already created is filled in as well; target\.seeded marks a finished seed. A second run waits
+  already created is filled in as well: the copy replaces its dependency artifacts, and its own build
+  output of the repository's packages, compiled against the replaced ones, is deleted first (rustc
+  would otherwise stop with E0460 "found possibly newer version of crate"); cargo builds it again,
+  as it would in an empty target\. target\.seeded marks a finished seed. A second run waits
   for the first one's copy (lock file in .git\gitcthulhu-dev), and a copy that was killed
   halfway is redone (target\.seeding exists only while it runs).
 
@@ -80,12 +83,31 @@ $seeded = Invoke-Seed -Name "'$dest'" `
         $excludeFiles = @(foreach ($n in $names.Packages) { $n; "$n-*"; "$n.*"; "lib$n-*"; "lib$n.*" }) +
             @(foreach ($n in $names.Executables) { "$n.exe"; "$n-*.exe" })
         $excludeDirs = foreach ($n in $names.Packages) { "$n-*" }
+        # The same names as regular expressions, for the deletion of this worktree's own build output.
+        $packages = ($names.Packages | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $executables = ($names.Executables | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $ownFile = "^(?:(?:lib)?(?:$packages)[-.]" + $(if ($executables) { "|(?:$executables)(?:-.*)?\.exe$" }) + ')'
+        $ownDir = "^(?:$packages)-"
         # /COPY:DAT and /DCOPY:DAT keep the timestamps. incremental\ and examples\ by full path, so
         # that a folder of the same name inside a build script's OUT_DIR is still copied.
         $arguments = @($source, $dest, '/E', '/COPY:DAT', '/DCOPY:DAT', '/MT:16', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP',
             '/XD', (Join-Path $source 'incremental'), (Join-Path $source 'examples')) + $excludeDirs +
             @('/XF', '.cargo-*lock', '*.pdb', 'build-script-*.exe') + $excludeFiles
         Invoke-CargoLocked @($source, $dest) {
+            # A cargo in this worktree (rust-analyzer) may have built before the seed: its build output of
+            # the repository's packages refers to dependency artifacts the copy is about to replace.
+            $own = @(
+                foreach ($sub in '.fingerprint', 'build') {
+                    Get-ChildItem -LiteralPath (Join-Path $dest $sub) -Directory -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Name -match $ownDir }
+                }
+                Get-ChildItem -LiteralPath (Join-Path $dest 'deps') -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match $ownFile }
+            )
+            if ($own) {
+                Write-Host "Deleting $($own.Count) entries of this worktree's own build output (built before the seed)."
+                $own | Remove-Item -Recurse -Force
+            }
             # Tied to this pwsh, which holds cargo's locks: if it is killed, robocopy stops with it
             # instead of copying on without the locks. Its id and start time go into the marker
             # for the redo, should it survive anyway.

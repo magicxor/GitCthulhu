@@ -15,7 +15,7 @@ use super::ids;
 use super::ops::Cancellable;
 use super::ui::{CenterContent, RightContent};
 use crate::actions::{
-    CancelOperation, CloseLastView, CreateBranch, PopStash, Pull, Push, REPO_CONTEXT, Redo,
+    CancelOperation, CloseLastView, CreateBranch, Find, PopStash, Pull, Push, REPO_CONTEXT, Redo,
     Refresh, Stash, ToggleTerminal, Undo,
 };
 use crate::backend::{RefreshSet, StartPoint};
@@ -233,6 +233,40 @@ impl RepoTab {
         }
     }
 
+    /// `Find` (Ctrl+F) when neither the diff nor the log has the focus (they handle it themselves otherwise): the
+    /// shown diff's search over the new version, else the log's search. The file history shows only its own diff.
+    fn on_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let new_version = crate::diff::selection::SelSide::New;
+        if let Some((_, history)) = &self.views.history {
+            let diff = history.read(cx).diff_view().clone();
+            diff.update(cx, |diff, cx| diff.open_search(new_version, window, cx));
+            return;
+        }
+        let settings = crate::settings::get_or_default(cx);
+        let center = {
+            let model = self.ctx.model.read(cx);
+            self.ctx.ui.read(cx).center(&settings, model)
+        };
+        match center {
+            CenterContent::LogAndDiff { diff: Some(_), .. } => {
+                self.views
+                    .diff
+                    .update(cx, |diff, cx| diff.open_search(new_version, window, cx));
+            }
+            CenterContent::LogAndDiff {
+                log: true,
+                diff: None,
+                ..
+            } => self
+                .views
+                .log
+                .update(cx, |log, cx| log.open_search(window, cx)),
+            CenterContent::LogAndDiff { .. }
+            | CenterContent::Blame
+            | CenterContent::RebaseInteractive => {}
+        }
+    }
+
     /// Calls a D0 slot after the tab's update (the slot may update the tab itself).
     fn defer_slot(
         &self,
@@ -302,6 +336,7 @@ impl Render for RepoTab {
             .on_action(cx.listener(|tab, _: &Redo, window, cx| {
                 tab.defer_slot(window, cx, crate::undo::on_redo)
             }))
+            .on_action(cx.listener(|tab, _: &Find, window, cx| tab.on_find(window, cx)))
             .on_action(cx.listener(|tab, _: &ToggleTerminal, window, cx| {
                 tab.defer_slot(window, cx, crate::terminal::toggle)
             }))

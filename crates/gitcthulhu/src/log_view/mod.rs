@@ -114,6 +114,8 @@ pub mod ids {
     pub const SHA: &str = "log-sha";
     /// The search match bar of a row: `(MATCH_BAR, layout row)`.
     pub const MATCH_BAR: &str = "log-match-bar";
+    /// The highlight of the current search match's row: `(MATCH_CURRENT, layout row)`.
+    pub const MATCH_CURRENT: &str = "log-match-current";
     /// The label of the uncommitted row.
     pub const UNCOMMITTED_LABEL: &str = "log-uncommitted-label";
     /// A status summary entry of the uncommitted row: `(SUMMARY, 0..4)` = modified, added, deleted, conflicting.
@@ -293,6 +295,19 @@ impl LogView {
     /// The scroll handle of the row list.
     pub fn scroll_handle(&self) -> &UniformListScrollHandle {
         &self.scroll
+    }
+
+    /// Whether the row at visible index `v` lies fully inside the list's viewport (from the last layout; `false`
+    /// before the first one).
+    fn row_fully_visible(&self, v: usize) -> bool {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let viewport = handle.bounds().size.height;
+        if self.row_px <= px(0.) || viewport <= px(0.) {
+            return false;
+        }
+        let scrolled = -handle.offset().y;
+        let top = self.row_px * v as f32;
+        top >= scrolled && top + self.row_px <= scrolled + viewport
     }
 
     /// The first visible visible-index of the list (from the last layout).
@@ -850,6 +865,9 @@ impl Render for LogView {
                 .map(|s| s.matches.clone())
                 .unwrap_or_default(),
             active: search_ui.as_ref().is_some_and(|s| !s.query.is_empty()),
+            current: search_ui
+                .as_ref()
+                .and_then(|s| s.matches.get(s.index.checked_sub(1)?).copied()),
         });
         let count = snapshot
             .as_ref()
@@ -941,6 +959,10 @@ impl Render for LogView {
             .min_h_0()
             .w_full()
             .key_context(LOG_LIST_CONTEXT)
+            // Ctrl+F while the log list has the focus (the search bar handles it while its field has).
+            .on_action(cx.listener(|this, _: &crate::actions::Find, window, cx| {
+                this.open_search(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &SelectPreviousCommit, _, cx| this.move_selection(false, cx)),
             )

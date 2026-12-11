@@ -26,8 +26,8 @@ use gpui_kit::base::{
 };
 use gpui_kit::{
     AnyElement, App, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, StyledText, Subscription, Window,
-    WindowId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyledText,
+    Subscription, Window, WindowId,
 };
 
 use self::geometry::{CellRun, Frame};
@@ -374,6 +374,16 @@ impl DiffSelection {
     /// The document the selection belongs to.
     pub fn doc(&self) -> Option<&Arc<DiffDoc>> {
         self.doc.as_ref()
+    }
+
+    /// Where byte `offset` of the display text of `key` was painted in the last frame: the top left corner of its
+    /// glyph in window coordinates and the height of its (wrapped) line. `None` when the row of `key` was not
+    /// painted.
+    pub fn painted_position(&self, key: SelKey, offset: usize) -> Option<(Point<Pixels>, Pixels)> {
+        let inner = self.shared.borrow();
+        let run = inner.frame.runs.iter().find(|run| run.key == key)?;
+        let position = run.layout.position_for_index(offset.min(run.text.len()))?;
+        Some((position, run.layout.line_height()))
     }
 
     /// Binds copy and select-all (`secondary-c` / `secondary-a` in [`DIFF_CONTEXT`]) on `element` to THIS selection.

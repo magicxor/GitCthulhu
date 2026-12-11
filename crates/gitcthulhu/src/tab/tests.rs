@@ -834,6 +834,7 @@ fn ancestor_keys_table_matches_bindings(cx: &mut TestAppContext) {
         ("secondary-shift-z", "RepoView && !Input"),
         ("ctrl-y", "RepoView && !Input"),
         ("ctrl-`", REPO_CONTEXT),
+        ("secondary-f", REPO_CONTEXT),
     ];
     assert_eq!(
         ANCESTOR_KEYS, expected,

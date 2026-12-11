@@ -775,11 +775,18 @@ fn unwatch_linked_workdir(
         )
         .ok();
     }
-    // A batch stops at the first operation that fails, like one for a directory that isn't
-    // watched: go on with the ones after it.
+    unwatch_batch(debouncer.watcher(), ops);
+}
+
+/// Stop watching what `ops` name. A batch stops at the first operation that fails, like one for a
+/// directory that isn't watched: the operations after it are applied all the same.
+fn unwatch_batch(watcher: &mut impl Watcher, mut ops: Vec<PathOp>) {
     while !ops.is_empty() {
-        match debouncer.watcher().update_paths(ops) {
+        match watcher.update_paths(ops) {
             Ok(()) => break,
+            // The batch failed as a whole, as when the watcher's thread is gone. There is no failed
+            // operation to skip, so it would fail the same way again.
+            Err(err) if err.origin.is_none() => break,
             Err(err) => ops = err.remaining,
         }
     }
@@ -1416,5 +1423,89 @@ mod tests {
             classify_file(git_dir(), Path::new("/repo/.git/worktrees/name/HEAD")),
             FileKind::GitUninteresting
         );
+    }
+
+    /// A watcher that watches nothing and records what it is asked to stop watching.
+    #[derive(Default)]
+    struct StubWatcher {
+        /// The paths it stopped watching, in order.
+        unwatched: Vec<PathBuf>,
+        /// How many batches it was given.
+        batches: usize,
+        /// Every batch fails as a whole, as when the watcher's thread is gone.
+        gone: bool,
+    }
+
+    impl Watcher for StubWatcher {
+        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+            Ok(Self::default())
+        }
+
+        fn watch(&mut self, _: &Path, _: notify::RecursiveMode) -> notify::Result<()> {
+            Ok(())
+        }
+
+        fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+            if path == Path::new("not-watched") {
+                return Err(notify::Error::watch_not_found());
+            }
+            self.unwatched.push(path.to_owned());
+            Ok(())
+        }
+
+        fn update_paths(&mut self, ops: Vec<PathOp>) -> Result<(), notify::UpdatePathsError> {
+            self.batches += 1;
+            if self.gone {
+                assert_eq!(
+                    self.batches, 1,
+                    "a batch that failed as a whole is not given again"
+                );
+                let gone = notify::Error::generic("the watcher is gone");
+                return Err(notify::UpdatePathsError::new(gone, None, ops));
+            }
+            // What notify does for a watcher without batches of its own: one operation after the
+            // other, and the failed one is named.
+            let mut ops = ops.into_iter();
+            while let Some(op) = ops.next() {
+                if let Err(err) = self.unwatch(op.as_path()) {
+                    return Err(notify::UpdatePathsError::new(err, Some(op), ops.collect()));
+                }
+            }
+            Ok(())
+        }
+
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    #[test]
+    fn unwatch_batch_goes_on_after_an_operation_that_fails() {
+        let mut watcher = StubWatcher::default();
+        let ops = ["a", "not-watched", "b", "not-watched", "c"];
+        unwatch_batch(&mut watcher, ops.map(PathOp::unwatch).into());
+        assert_eq!(
+            watcher.unwatched,
+            ["a", "b", "c"].map(PathBuf::from),
+            "a directory that isn't watched fails its own operation only"
+        );
+        assert_eq!(
+            watcher.batches, 3,
+            "what follows a failed operation is one more batch"
+        );
+    }
+
+    #[test]
+    fn unwatch_batch_gives_up_on_a_batch_that_fails_as_a_whole() {
+        let mut watcher = StubWatcher {
+            gone: true,
+            ..Default::default()
+        };
+        unwatch_batch(&mut watcher, ["a", "b"].map(PathOp::unwatch).into());
+        assert_eq!(
+            watcher.batches, 1,
+            "without a failed operation to skip, the batch would fail the same way forever"
+        );
+        assert!(watcher.unwatched.is_empty(), "nothing was applied");
     }
 }

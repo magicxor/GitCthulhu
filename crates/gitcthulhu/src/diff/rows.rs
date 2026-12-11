@@ -42,13 +42,25 @@ pub(super) fn render_row(
     let Some(row) = doc.rows.get(ix).copied() else {
         return div().into_any_element();
     };
-    match row {
+    let element = match row {
         DiffRow::HunkHeader { hunk } => hunk_header(view, &doc, ix, hunk, cx),
         DiffRow::Line { line } => unified_row(view, &doc, ix, line, window, cx),
         DiffRow::Pair { left, right, hunk } => {
             split_row(view, &doc, ix, left, right, hunk, window, cx)
         }
+    };
+    if ix == 0 && view.search.is_open() {
+        // Free space above the first row while the search panel floats over the top of the list, so that the
+        // first lines of the file are not behind it when the list is scrolled to the top.
+        return div()
+            .id(ids::SEARCH_TOP_SPACE)
+            .w_full()
+            .pt(view.frame.search_inset)
+            .child(element)
+            .test_support()
+            .into_any_element();
     }
+    element
 }
 
 /// The background of a line row (09 §1.3): the gutters share it.

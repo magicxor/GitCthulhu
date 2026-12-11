@@ -18,7 +18,7 @@ use gpui_kit::{
     list, px,
 };
 
-use crate::actions::Find;
+use crate::actions::{CloseLastView, Find};
 use crate::backend::{
     ByteSlice as _, DiffTarget, GitError, GitErrorKind, LineSelection, RefreshSet, RelaPath,
     SelectionRequest,
@@ -121,19 +121,21 @@ pub mod ids {
     pub const SUBMODULE: &str = "diff-submodule";
     /// The header's search button.
     pub const SEARCH_BUTTON: &str = "diff-search-button";
-    /// The search bar.
-    pub const SEARCH_BAR: &str = "diff-search-bar";
-    /// The search bar's text field.
+    /// The floating search panel.
+    pub const SEARCH_PANEL: &str = "diff-search-panel";
+    /// The first row with the free space above it that the open search panel floats over.
+    pub const SEARCH_TOP_SPACE: &str = "diff-search-top-space";
+    /// The search panel's text field.
     pub const SEARCH_FIELD: &str = "diff-search-field";
-    /// The search bar's "index/total" counter.
+    /// The search panel's match counter ("2 of 19", "No results").
     pub const SEARCH_COUNTER: &str = "diff-search-counter";
-    /// The search bar's previous-match arrow.
+    /// The search panel's previous-match arrow.
     pub const SEARCH_PREV: &str = "diff-search-prev";
-    /// The search bar's next-match arrow.
+    /// The search panel's next-match arrow.
     pub const SEARCH_NEXT: &str = "diff-search-next";
-    /// The search bar's close button.
+    /// The search panel's close button.
     pub const SEARCH_CLOSE: &str = "diff-search-close";
-    /// The search bar's "Highlight all" checkbox.
+    /// The search panel's "Highlight all matches" toggle.
     pub const SEARCH_HIGHLIGHT_ALL: &str = "diff-search-highlight-all";
     /// "Open submodule".
     pub const OPEN_SUBMODULE: &str = "diff-open-submodule";
@@ -206,6 +208,8 @@ struct Frame {
     number_pad: Pixels,
     /// Height of one unwrapped line.
     line_h: Pixels,
+    /// Height the open search panel covers at the top of the list (`m::SEARCH_INSET`).
+    search_inset: Pixels,
 }
 
 /// The settings the view reacts to.
@@ -375,6 +379,7 @@ impl DiffView {
                 advance: px(0.),
                 number_pad: px(0.),
                 line_h,
+                search_inset: rem_size * (m::SEARCH_INSET / metrics::BASE_REM),
             },
             image_cells: Default::default(),
             _subscriptions: subscriptions,
@@ -832,10 +837,12 @@ impl DiffView {
             advance,
             number_pad: metrics::dpx(m::NUMBER_PAD_START + m::NUMBER_PAD_END, window),
             line_h: metrics::dpx(m::LINE_H, window),
+            search_inset: metrics::dpx(m::SEARCH_INSET, window),
         };
     }
 
-    fn render_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search_panel = self.render_search_panel(window, cx);
         let Some(loaded) = &self.loaded else {
             return div().into_any_element();
         };
@@ -864,6 +871,8 @@ impl DiffView {
                     ids::SCROLLBAR,
                     &self.list,
                 ))
+                // Last: the search panel floats over the rows.
+                .children(search_panel)
                 .into_any_element(),
             _ => other::render_other(self, &diff, cx),
         }
@@ -896,6 +905,15 @@ impl Render for DiffView {
             .on_action(cx.listener(Self::top))
             .on_action(cx.listener(Self::bottom))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.on_find(window, cx)))
+            // Escape while the diff has the keyboard and its search is open: the search closes and the keyboard
+            // stays in the diff (the repository frame would take it), so the next Ctrl+F opens the same pane.
+            .on_action(cx.listener(|this, _: &CloseLastView, window, cx| {
+                if this.search.is_open() {
+                    this.close_search(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             // The capture phase sees presses on text cells too (they start a selection).
             .capture_any_mouse_down(
                 cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev.position)),
@@ -917,10 +935,8 @@ impl Render for DiffView {
                 .when(error.is_none(), |r| r.child(header::progress_bar()))
                 .when_some(error, |r, error| r.child(other::error_view(error, cx)))
         } else if self.loaded.is_some() {
-            let search_bar = self.render_search_bar(window, cx);
             root.when(show_header, |r| r.child(header::render(self, cx)))
-                .children(search_bar)
-                .child(self.render_body(cx))
+                .child(self.render_body(window, cx))
         } else {
             root
         };

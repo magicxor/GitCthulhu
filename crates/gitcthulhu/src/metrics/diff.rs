@@ -73,3 +73,44 @@ pub const BINARY_ICON: f32 = 400.; // 09 §1.7
 pub const SUBMODULE_TITLE_PAD_BOTTOM: f32 = 8.; // 09 §1.8
 /// Padding above the "Open submodule" button.
 pub const SUBMODULE_BUTTON_PAD_TOP: f32 = 8.; // 09 §1.8
+
+// search panel - a floating find widget at the top right corner of the searched pane
+/// Width of the search panel (it shrinks with a narrower pane).
+pub const SEARCH_PANEL_W: f32 = 380.;
+/// Smallest width of the search panel: its field at [`SEARCH_FIELD_MIN_W`], the counter, the four buttons, gaps,
+/// padding and border. A narrower pane does not shrink the panel further (its buttons would be cut off); the panel
+/// then reaches into the other pane.
+pub const SEARCH_PANEL_MIN_W: f32 = SEARCH_FIELD_MIN_W
+    + SEARCH_COUNTER_MIN_W
+    + 2. * SEARCH_COUNTER_PAD_H
+    + 4. * SEARCH_BUTTON
+    + 5. * SEARCH_PANEL_GAP
+    + 2. * SEARCH_PANEL_PAD
+    + 2.;
+/// Height of the search panel.
+pub const SEARCH_PANEL_H: f32 = 36.;
+/// Distance of the search panel from the top and the end of its pane.
+pub const SEARCH_PANEL_MARGIN: f32 = 8.;
+/// Padding inside the search panel at its start and end.
+pub const SEARCH_PANEL_PAD: f32 = 4.;
+/// Gap between the children of the search panel.
+pub const SEARCH_PANEL_GAP: f32 = 2.;
+/// Height of the search field.
+pub const SEARCH_FIELD_H: f32 = 28.;
+/// Smallest width of the search field.
+pub const SEARCH_FIELD_MIN_W: f32 = 80.;
+/// Horizontal padding inside the search field.
+pub const SEARCH_FIELD_PAD_H: f32 = 8.;
+/// Smallest width of the match counter ("12 of 345").
+pub const SEARCH_COUNTER_MIN_W: f32 = 68.;
+/// Horizontal padding of the match counter.
+pub const SEARCH_COUNTER_PAD_H: f32 = 6.;
+/// Side of a button of the search panel.
+pub const SEARCH_BUTTON: f32 = 28.;
+/// Size of the icon of a search panel button.
+pub const SEARCH_BUTTON_ICON: f32 = 16.;
+/// Height the search panel covers at the top of the list (its margin, its height and a gap below it): a match is
+/// never left behind it, and the first row keeps that much free space above it while the search is open.
+pub const SEARCH_INSET: f32 = SEARCH_PANEL_MARGIN + SEARCH_PANEL_H + 4.;
+/// Width of the list's overlay scrollbar in px (the kit's `Scrollbar`), which the search panel keeps clear of.
+pub const SCROLLBAR_W_PX: f32 = 16.;

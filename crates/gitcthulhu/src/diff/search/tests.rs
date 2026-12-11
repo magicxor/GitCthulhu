@@ -4,7 +4,10 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Hsla, Modifiers, TestAppContext};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers, Pixels,
+    TestAppContext, px,
+};
 
 use super::{Needle, SearchMatch, find_matches, side_for, step_wrapping};
 use crate::backend::{CancelToken, DiffTarget, RelaPath};
@@ -15,6 +18,7 @@ use crate::diff::{DiffView, ids};
 use crate::settings::{self, DiffViewMode};
 use crate::tab::RepoTab;
 use crate::tab::ui::{CloseableView, FileList};
+use crate::test_support::geometry::bounds;
 use crate::test_support::{DEFAULT_SIZE, Fixture, mount_fixture};
 use crate::theme::ActiveTokens as _;
 
@@ -23,6 +27,13 @@ const FIND: &str = if cfg!(target_os = "macos") {
     "cmd-f"
 } else {
     "ctrl-f"
+};
+
+/// Select all in the focused input on this platform.
+const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
 };
 
 fn find(hay: &str, query: &str) -> Vec<Range<usize>> {
@@ -336,8 +347,8 @@ fn ctrl_f_opens_the_diff_search_and_navigation_wraps(cx: &mut TestAppContext) {
     assert!(state(&view, cx).0, "Ctrl+F opened the search");
     cx.update_window(handle, |_, window, _| {
         assert!(
-            window.try_find(ids::SEARCH_BAR).is_some(),
-            "the bar is shown"
+            window.try_find(ids::SEARCH_PANEL).is_some(),
+            "the panel is shown"
         );
     })
     .expect("window");
@@ -381,6 +392,351 @@ fn ctrl_f_opens_the_diff_search_and_navigation_wraps(cx: &mut TestAppContext) {
         (true, SelSide::Unified, 1, 2),
         "the query is kept"
     );
+}
+
+fn click(cx: &mut TestAppContext, handle: AnyWindowHandle, id: &'static str) {
+    cx.update_window(handle, |_, window, cx| window.click(id, cx))
+        .expect("window");
+    cx.run_until_parked();
+    draw(cx, handle);
+}
+
+fn query(view: &Entity<DiffView>, cx: &mut TestAppContext) -> String {
+    cx.update(|cx| view.read(cx).search().query().to_string())
+}
+
+/// A click on an arrow and then on the field: the field has the keyboard again and typing edits the query (the
+/// diff's root must not take the focus back from its own search field).
+#[gpui_kit::test]
+fn the_field_stays_editable_after_the_arrows(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    type_text(cx, handle, "line");
+    assert_eq!(query(&view, cx), "line");
+    click(cx, handle, ids::SEARCH_NEXT);
+    assert_eq!(state(&view, cx).2, 2, "the arrow moved to the next match");
+    click(cx, handle, ids::SEARCH_FIELD);
+    type_text(cx, handle, "x");
+    assert_eq!(
+        query(&view, cx).len(),
+        5,
+        "typing after a click on the field edits the query"
+    );
+}
+
+fn rect(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    id: impl Into<ElementId>,
+) -> Bounds<Pixels> {
+    cx.update_window(handle, |_, window, _| bounds(window, id))
+        .expect("window")
+}
+
+fn near(a: Pixels, b: Pixels) -> bool {
+    (a - b).abs() < px(0.5)
+}
+
+fn open_over(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    view: &Entity<DiffView>,
+    side: SelSide,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_search(side, window, cx))
+    })
+    .expect("window");
+    cx.run_until_parked();
+    draw(cx, handle);
+}
+
+/// Whether the search field / the diff's own focus target has the keyboard.
+fn focus_of(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    view: &Entity<DiffView>,
+) -> (bool, bool) {
+    cx.update_window(handle, |_, window, cx| {
+        let view = view.read(cx);
+        (
+            view.search_field_focused(window, cx),
+            view.focus.is_focused(window),
+        )
+    })
+    .expect("window")
+}
+
+/// The panel floats over the top right corner of the pane it searches: the whole list in unified mode, the right
+/// half for the new version and the left half for the old one, clear of the scrollbar and the split divider.
+#[gpui_kit::test]
+fn the_panel_floats_at_the_top_right_of_the_searched_pane(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    let (margin, scrollbar, half_divider) = (px(8.), px(16.), px(2.));
+
+    let (list, panel) = (
+        rect(cx, handle, ids::LIST),
+        rect(cx, handle, ids::SEARCH_PANEL),
+    );
+    assert!(near(panel.top(), list.top() + margin), "8 below the header");
+    assert!(
+        near(panel.right(), list.right() - scrollbar - margin),
+        "unified: at the list's end, clear of the scrollbar"
+    );
+    assert!(near(panel.size.width, px(380.)), "380 wide: {panel:?}");
+    assert!(near(panel.size.height, px(36.)), "36 high: {panel:?}");
+    let close = rect(cx, handle, ids::SEARCH_CLOSE);
+    assert!(
+        close.right() <= panel.right() && close.left() > rect(cx, handle, ids::SEARCH_NEXT).left(),
+        "the close button is the last one in the panel"
+    );
+
+    cx.update(|cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Split));
+    cx.run_until_parked();
+    draw(cx, handle);
+    assert_eq!(state(&view, cx).1, SelSide::New);
+    let (list, panel) = (
+        rect(cx, handle, ids::LIST),
+        rect(cx, handle, ids::SEARCH_PANEL),
+    );
+    let middle = list.left() + list.size.width / 2.;
+    assert!(
+        near(panel.right(), list.right() - scrollbar - margin),
+        "new version: at the end of the right pane"
+    );
+    assert!(
+        panel.left() > middle + half_divider + margin - px(0.5),
+        "new version: inside the right pane ({panel:?}, middle {middle:?})"
+    );
+
+    open_over(cx, handle, &view, SelSide::Old);
+    let panel = rect(cx, handle, ids::SEARCH_PANEL);
+    assert!(
+        near(panel.right(), middle - half_divider - margin),
+        "old version: at the end of the left pane, before the divider ({panel:?}, middle {middle:?})"
+    );
+    assert!(
+        panel.left() > list.left() + margin - px(0.5),
+        "old version: inside the left pane"
+    );
+    assert!(near(panel.top(), list.top() + margin));
+}
+
+/// Presses on the panel are the panel's own: they do not choose a pane, and its buttons leave the keyboard in the
+/// field.
+#[gpui_kit::test]
+fn presses_on_the_panel_stay_in_the_panel(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    cx.update(|cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Split));
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::TEXT_OLD, 2usize), cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+    let active = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).active_side);
+    assert_eq!(active(cx), Some(SelSide::Old), "the left pane was pressed");
+    // The panel over the right pane.
+    open_over(cx, handle, &view, SelSide::New);
+    type_text(cx, handle, "line");
+    click(cx, handle, ids::SEARCH_COUNTER);
+    assert_eq!(
+        active(cx),
+        Some(SelSide::Old),
+        "a press on the panel is not a press on the pane behind it"
+    );
+    assert_eq!(state(&view, cx).2, 1);
+    for (id, index) in [(ids::SEARCH_NEXT, 2), (ids::SEARCH_PREV, 1)] {
+        click(cx, handle, id);
+        assert_eq!(state(&view, cx).2, index, "{id} moved the current match");
+        assert_eq!(
+            focus_of(cx, handle, &view),
+            (true, false),
+            "{id} leaves the keyboard in the field"
+        );
+    }
+    click(cx, handle, ids::SEARCH_HIGHLIGHT_ALL);
+    assert!(cx.update(|cx| view.read(cx).search().highlight_all()));
+    assert_eq!(focus_of(cx, handle, &view), (true, false));
+    assert!(
+        !cx.update(|cx| view.read(cx).selection().has_selection(cx)),
+        "no text selection began behind the panel"
+    );
+    click(cx, handle, ids::SEARCH_CLOSE);
+    assert!(!state(&view, cx).0, "the close button closed the search");
+    assert_eq!(
+        focus_of(cx, handle, &view),
+        (false, true),
+        "the keyboard is back in the diff"
+    );
+}
+
+/// Escape closes the search and leaves the keyboard in the diff (from the field and from the diff's text), so the
+/// next Ctrl+F opens the pane used before instead of falling back to the new version.
+#[gpui_kit::test]
+fn escape_gives_the_keyboard_back_to_the_diff(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    cx.update(|cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Split));
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::TEXT_OLD, 2usize), cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+    press(cx, handle, FIND);
+    assert_eq!(state(&view, cx).1, SelSide::Old);
+    assert_eq!(focus_of(cx, handle, &view), (true, false));
+
+    // Escape in the field.
+    press(cx, handle, "escape");
+    assert!(!state(&view, cx).0, "Escape closed the search");
+    assert_eq!(
+        focus_of(cx, handle, &view),
+        (false, true),
+        "the keyboard is in the diff"
+    );
+    assert!(
+        views(&tab, cx).contains(&CloseableView::Diff)
+            && !views(&tab, cx).contains(&CloseableView::DiffSearch),
+        "only the search left the view stack"
+    );
+    press(cx, handle, FIND);
+    assert_eq!(
+        (state(&view, cx).0, state(&view, cx).1),
+        (true, SelSide::Old),
+        "Ctrl+F opens the same pane again"
+    );
+
+    // Escape while the diff's text has the keyboard and the search is open.
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::TEXT_NEW, 4usize), cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+    draw(cx, handle);
+    assert!(
+        state(&view, cx).0,
+        "a press in the text keeps the search open"
+    );
+    assert_eq!(focus_of(cx, handle, &view), (false, true));
+    press(cx, handle, "escape");
+    assert!(!state(&view, cx).0, "Escape closed the search");
+    assert!(
+        cx.update(|cx| view.read(cx).doc().is_some())
+            && views(&tab, cx).contains(&CloseableView::Diff),
+        "the diff stays open"
+    );
+    assert_eq!(focus_of(cx, handle, &view), (false, true));
+    press(cx, handle, FIND);
+    assert_eq!(state(&view, cx).1, SelSide::New, "the pane pressed last");
+}
+
+/// No match is left behind the panel: at the top of the file the first row keeps free space above it while the
+/// search is open, and navigation scrolls a match below the panel.
+#[gpui_kit::test]
+fn matches_are_never_left_behind_the_panel(cx: &mut TestAppContext) {
+    let fx = Fixture::new();
+    let numbered: String = (1..=400).map(|i| format!("line {i}\n")).collect();
+    fx.write("big.txt", &numbered);
+    fx.commit_all("init");
+    fx.write("big.txt", &numbered.replace("line 300\n", "needle\n"));
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    cx.update(|cx| settings::update(cx, |s| s.diff_full_file = true));
+    select(cx, &tab, "big.txt");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    let first_row_top = rect(cx, handle, (ids::HUNK, 0usize)).top();
+    press(cx, handle, FIND);
+    let current_row = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let search = view.read(cx).search();
+            search.matches()[search.index() - 1].row
+        })
+    };
+    let assert_clear = |cx: &mut TestAppContext, what: &str| {
+        let row = current_row(cx);
+        let (text, panel, list) = (
+            rect(cx, handle, (ids::TEXT, row)),
+            rect(cx, handle, ids::SEARCH_PANEL),
+            rect(cx, handle, ids::LIST),
+        );
+        assert!(
+            text.top() >= panel.bottom() && text.bottom() <= list.bottom(),
+            "{what}: row {row} at {text:?} is below the panel {panel:?} and inside the list {list:?}"
+        );
+    };
+
+    // The very first line of the file, with the list at its top.
+    type_text(cx, handle, "line 1");
+    assert_eq!(current_row(cx), 1, "the first line follows the hunk header");
+    assert!(
+        near(
+            rect(cx, handle, (ids::HUNK, 0usize)).top(),
+            first_row_top + px(48.)
+        ),
+        "the first row moved down by the space the panel covers"
+    );
+    assert_clear(cx, "the first line");
+
+    // A match far below: scrolled to, below the panel.
+    press(cx, handle, SELECT_ALL);
+    type_text(cx, handle, "needle");
+    assert_eq!(state(&view, cx), (true, SelSide::Unified, 1, 1));
+    assert!(current_row(cx) > 250, "the changed line is far down");
+    assert_clear(cx, "a match far below");
+
+    // Back to the top.
+    press(cx, handle, SELECT_ALL);
+    type_text(cx, handle, "line 2");
+    assert_eq!(current_row(cx), 2);
+    assert_clear(cx, "back at the top");
+
+    // Closing takes the free space away again.
+    press(cx, handle, "escape");
+    assert!(
+        near(rect(cx, handle, (ids::HUNK, 0usize)).top(), first_row_top),
+        "the first row is back at the top of the list"
+    );
+}
+
+/// A query without matches: nothing is current and the arrows do nothing.
+#[gpui_kit::test]
+fn no_results_disable_the_arrows(cx: &mut TestAppContext) {
+    let fx = modified_fixture();
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    select(cx, &tab, "src/lib.rs");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    type_text(cx, handle, "nothing like this");
+    assert_eq!(state(&view, cx), (true, SelSide::Unified, 0, 0));
+    for id in [ids::SEARCH_NEXT, ids::SEARCH_PREV] {
+        click(cx, handle, id);
+        assert_eq!(state(&view, cx).2, 0, "{id} has nothing to move to");
+    }
+    press(cx, handle, "enter");
+    assert_eq!(state(&view, cx), (true, SelSide::Unified, 0, 0));
 }
 
 /// Split mode: the search opens over the panel pressed last; from outside the diff it opens over the new version.

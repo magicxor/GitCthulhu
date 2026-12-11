@@ -1,5 +1,6 @@
-# Text search in the diff: Ctrl+F over the right (new) version in split mode, the current match, "Highlight all",
-# then unified mode (every shown line). Compare the bar with the log's search bar (08 §2.3).
+# Text search in the diff: the search panel floats over the top right corner of the pane it searches (the right,
+# new version by default; the left one with "open diff search old"; the whole list in unified mode). The current
+# match and, with "Highlight all matches", the other ones are marked; no match is left behind the panel.
 resize 1280x720
 set theme dark
 open repository rich
@@ -15,14 +16,40 @@ type value
 wait idle
 key enter
 wait idle
-shot diff-search-01-split-current
+shot diff-search-01-split-new
+open diff search old
+wait idle
+shot diff-search-02-split-old
 set diff highlight all on
 wait idle
-shot diff-search-02-split-highlight-all
+shot diff-search-03-split-old-highlight-all
 set diff unified
 wait idle
-shot diff-search-03-unified
+shot diff-search-04-unified
+key ctrl-a
+type prepares
+wait idle
+shot diff-search-05-match-in-first-line
+key ctrl-a
+type nothing-like-this
+wait idle
+shot diff-search-06-no-results
+key ctrl-a
+type value
+wait idle
+set theme light
+wait idle
+shot diff-search-07-light
+set theme dark
+set diff split
+resize 900x600
+wait idle
+shot diff-search-08-narrow-new
+open diff search old
+wait idle
+shot diff-search-09-narrow-old
+resize 1280x720
 key escape
 wait idle
-shot diff-search-04-closed
+shot diff-search-10-closed
 assert no error

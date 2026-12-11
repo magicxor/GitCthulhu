@@ -1,30 +1,39 @@
-//! Text search in the shown diff: the search bar, the matcher and the match highlighting data.
+//! Text search in the shown diff: the floating search panel, the matcher and the match highlighting data.
 //!
 //! The search runs over the lines the diff shows (the whole file with "View the complete file", the hunks
 //! otherwise), case-insensitively, in the display texts (`DiffDoc::texts`), so every match can be drawn where it is
 //! found. Unified mode searches every line; split mode searches one side: the old (left) or the new (right) version.
-//! The side is the panel the search was opened from (the half of the diff pressed last), the new version when the
-//! diff did not have the focus. Navigation wraps around and scrolls; the bar registers
-//! `CloseableView::DiffSearch`, so Escape closes it.
+//! The side is the pane the search was opened from (the half of the diff pressed last), the new version when the
+//! diff did not have the focus.
+//!
+//! The panel floats over the top right corner of the pane it searches, like an editor's find widget. It is an
+//! occluding popup: presses on it reach neither the rows behind it nor the diff's root, which would take the
+//! keyboard from the field. While it is open the first row keeps free space above it, so a match at the top of the
+//! file is not left behind the panel, and navigation never scrolls a match under it. Navigation wraps around; the
+//! panel registers `CloseableView::DiffSearch`, so Escape closes it.
 
 use std::ops::Range;
-use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, Hsla, InteractiveElement as _,
-    ListOffset, ParentElement as _, Pixels, Point, SharedString, Styled as _, Subscription, Task,
-    Window, div, px,
+    AnyElement, App, AppContext as _, BoxShadow, Context, Entity, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, ListOffset, MouseButton, ParentElement as _, Pixels,
+    Point, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, div, point, px,
 };
 use smallvec::SmallVec;
 
 use super::model::{DiffDoc, DiffMode, DiffRow};
 use super::selection::SelSide;
 use super::{DiffView, ids};
-use crate::metrics::dp;
+use crate::icons::{AppIcon, icon};
+use crate::metrics::{self, diff as m, dp};
 use crate::tab::ui::{CloseableView, RepoUiEvent};
-use crate::theme::{ActiveTokens as _, Tokens};
-use crate::widgets::{CheckboxText, SearchBar, SearchBarIds};
+use crate::theme::{ActiveTokens as _, TextStyleExt as _, Tokens};
+use crate::widgets::TooltipExt as _;
+use crate::widgets::field::field_input;
 
 gpui_kit::actions!(
     gitcthulhu_diff,
@@ -36,21 +45,12 @@ gpui_kit::actions!(
     ]
 );
 
-/// Key context of the diff's search bar.
+/// Key context of the diff's search panel.
 pub const DIFF_SEARCH_CONTEXT: &str = "DiffSearch";
 
-/// Rows kept above a match that navigation scrolls to.
-const SCROLL_CONTEXT_ROWS: usize = 3;
-
-/// The element ids of the diff's search bar.
-const SEARCH_BAR_IDS: SearchBarIds = SearchBarIds {
-    bar: ids::SEARCH_BAR,
-    field: ids::SEARCH_FIELD,
-    counter: ids::SEARCH_COUNTER,
-    prev: ids::SEARCH_PREV,
-    next: ids::SEARCH_NEXT,
-    close: ids::SEARCH_CLOSE,
-};
+/// Rows kept above a match that navigation scrolls to: together they are higher than the panel, so the match is
+/// clear of it.
+const SCROLL_CONTEXT_ROWS: usize = 4;
 
 /// One match: a byte range in the display text of a line, on a row of the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,12 +65,12 @@ pub struct SearchMatch {
 
 /// The search state of a diff view.
 pub struct DiffSearch {
-    /// The bar is shown.
+    /// The panel is shown.
     pub(super) open: bool,
     /// The searched column: `Unified` in unified mode, `Old` or `New` in split mode.
     side: SelSide,
     input: Option<Entity<InputState>>,
-    /// The typed text, kept while the bar is closed and restored when it opens again.
+    /// The typed text, kept while the panel is closed and restored when it opens again.
     query: SharedString,
     /// Highlight every match, not only the current one.
     highlight_all: bool,
@@ -103,7 +103,7 @@ impl Default for DiffSearch {
 }
 
 impl DiffSearch {
-    /// Whether the bar is shown.
+    /// Whether the panel is shown.
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -128,8 +128,13 @@ impl DiffSearch {
         self.highlight_all
     }
 
+    /// The typed query.
+    pub fn query(&self) -> &SharedString {
+        &self.query
+    }
+
     /// The search backgrounds of row `row`'s text cell of `side`: the current match, and with "Highlight all" the
-    /// other matches. Empty unless the bar is open and searches that column.
+    /// other matches. Empty unless the panel is open and searches that column.
     pub(super) fn row_highlights(
         &self,
         row: usize,
@@ -290,24 +295,18 @@ impl DiffView {
         &self.search
     }
 
-    /// The document the search can run on: a loaded text diff.
+    /// The document the search can run on: a loaded text diff with rows.
     fn searchable_doc(&self) -> Option<&std::sync::Arc<DiffDoc>> {
         self.loaded
             .as_ref()
             .map(|l| &l.doc)
-            .filter(|doc| doc.text().is_some())
+            .filter(|doc| doc.text().is_some() && !doc.rows.is_empty())
     }
 
-    /// `Find` (Ctrl+F) while the diff has the focus: opens the search of the panel pressed last (the new version
-    /// when none was). With the search field focused already, the bar keeps its column.
+    /// `Find` (Ctrl+F) while the diff has the focus: opens the search of the pane pressed last (the new version
+    /// when none was). With the search field focused already, the panel keeps its pane.
     pub(super) fn on_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let in_field = self.search.open
-            && self
-                .search
-                .input
-                .as_ref()
-                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
-        let side = if in_field {
+        let side = if self.search.open && self.search_field_focused(window, cx) {
             self.search.side
         } else {
             self.active_side.unwrap_or(SelSide::New)
@@ -315,7 +314,14 @@ impl DiffView {
         self.open_search(side, window, cx);
     }
 
-    /// Opens the search bar over column `side` (normalized to the document's mode): restores the last text,
+    fn search_field_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search
+            .input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Opens the search panel over column `side` (normalized to the document's mode): restores the last text,
     /// focuses the field with its text selected and registers `CloseableView::DiffSearch`. Does nothing unless a
     /// text diff is shown.
     pub fn open_search(&mut self, side: SelSide, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,6 +343,7 @@ impl DiffView {
             state.select_all(window, cx);
         });
         if !was_open {
+            self.shift_for_first_row_space(true);
             self.ctx
                 .ui
                 .update(cx, |ui, cx| ui.push_view(CloseableView::DiffSearch, cx));
@@ -352,7 +359,7 @@ impl DiffView {
         if let Some(input) = &self.search.input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -369,7 +376,15 @@ impl DiffView {
         input
     }
 
-    /// Closes the search bar (its close button) and gives the keyboard back to the diff.
+    /// Gives the keyboard to the search field (after a click on one of the panel's buttons, so that typing and
+    /// Enter go on working).
+    fn focus_search_field(&self, window: &mut Window, cx: &mut App) {
+        if let Some(input) = &self.search.input {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// Closes the search panel (its close button, Escape) and gives the keyboard back to the diff.
     pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.search.open {
             return;
@@ -378,15 +393,12 @@ impl DiffView {
         window.focus(&self.focus, cx);
     }
 
-    /// Closes the search bar without moving the focus.
+    /// Closes the search panel without moving the focus.
     pub(super) fn hide_search(&mut self, cx: &mut Context<Self>) {
         if !self.search.open {
             return;
         }
-        self.search.open = false;
-        self.search.debounce = None;
-        self.search.matches = Vec::new();
-        self.search.index = 0;
+        self.search_closed();
         self.ctx.ui.update(cx, |ui, cx| {
             if ui.views.contains(CloseableView::DiffSearch) {
                 ui.views.remove(CloseableView::DiffSearch);
@@ -407,16 +419,42 @@ impl DiffView {
                 .views
                 .contains(CloseableView::DiffSearch)
         {
-            self.search.open = false;
-            self.search.debounce = None;
-            self.search.matches = Vec::new();
-            self.search.index = 0;
+            self.search_closed();
             cx.notify();
         }
     }
 
+    fn search_closed(&mut self) {
+        self.search.open = false;
+        self.search.debounce = None;
+        self.search.matches = Vec::new();
+        self.search.index = 0;
+        self.shift_for_first_row_space(false);
+    }
+
+    /// The first row has free space of the panel's height above it while the search is open
+    /// (`rows::render_row`). When that space appears or goes while the list is scrolled into the first row, the
+    /// scroll position moves with it, so the shown lines stay where they are. At the very top the space is simply
+    /// revealed: the first lines move down, clear of the panel.
+    fn shift_for_first_row_space(&mut self, appears: bool) {
+        let top = self.list.logical_scroll_top();
+        if top.item_ix != 0 || top.offset_in_item <= px(0.) {
+            return;
+        }
+        let space = self.frame.search_inset;
+        let offset_in_item = if appears {
+            top.offset_in_item + space
+        } else {
+            (top.offset_in_item - space).max(px(0.))
+        };
+        self.list.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item,
+        });
+    }
+
     /// A document was installed (new target, reload, mode switch): the search follows its mode and rows. `jump`:
-    /// another file, go to its first match. A document without text closes the bar.
+    /// another file, go to its first match. A document without text closes the panel.
     pub(super) fn refresh_search(&mut self, jump: bool, cx: &mut Context<Self>) {
         if !self.search.open {
             return;
@@ -466,6 +504,7 @@ impl DiffView {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     /// Recomputes the matches of the query; `jump` makes the first match current and scrolls to it, otherwise the
@@ -508,7 +547,8 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Scrolls the current match's row into view (with a few rows above it) unless it is fully visible.
+    /// Scrolls the current match's row into view, with a few rows above it, unless it is fully visible below the
+    /// search panel already.
     fn scroll_to_match(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self
             .search
@@ -520,10 +560,11 @@ impl DiffView {
             return;
         };
         let viewport = self.list.viewport_bounds();
+        let clear_top = viewport.top() + self.frame.search_inset;
         let visible = self
             .list
             .bounds_for_item(row)
-            .is_some_and(|b| b.top() >= viewport.top() && b.bottom() <= viewport.bottom());
+            .is_some_and(|b| b.top() >= clear_top && b.bottom() <= viewport.bottom());
         if !visible {
             self.list.scroll_to(ListOffset {
                 item_ix: row.saturating_sub(SCROLL_CONTEXT_ROWS),
@@ -533,7 +574,7 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Records the panel a press at `position` (window coordinates) lands on: in split mode, the half of the list
+    /// Records the pane a press at `position` (window coordinates) lands on: in split mode, the half of the list
     /// it is in.
     pub(super) fn note_press(&mut self, position: Point<Pixels>) {
         let split = self
@@ -552,8 +593,9 @@ impl DiffView {
         });
     }
 
-    /// The search bar, while it is open over a text diff.
-    pub(super) fn render_search_bar(
+    /// The floating search panel, placed at the top right corner of the pane it searches (a child of the list's
+    /// `relative()` container); `None` while the search is closed.
+    pub(super) fn render_search_panel(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -562,56 +604,257 @@ impl DiffView {
             return None;
         }
         let input = self.search.input.clone()?;
-        let label = match self.search.side {
-            SelSide::Unified => "Search in file",
-            SelSide::Old => "Search in old version",
-            SelSide::New => "Search in new version",
-        };
-        let weak = cx.entity().downgrade();
-        let (prev, next, close, toggle) = (weak.clone(), weak.clone(), weak.clone(), weak);
-        let highlight_all = self.search.highlight_all;
         let tokens = *cx.tokens();
-        let checkbox = div()
-            .flex_none()
-            .pr(dp(8.))
+        let total = self.search.matches.len();
+        let has_query = !self.search.query.is_empty();
+        // While the typed query waits for its scan there is no verdict yet.
+        let no_results = has_query && total == 0 && self.search.debounce.is_none();
+        let focused = self.search_field_focused(window, cx);
+        let border = if no_results {
+            tokens.error
+        } else if focused {
+            tokens.primary_variant
+        } else {
+            tokens.field_border()
+        };
+        let focus_input = input.clone();
+        let field = div()
+            .id(ids::SEARCH_FIELD)
+            .flex_1()
+            .min_w(dp(m::SEARCH_FIELD_MIN_W))
+            .h(dp(m::SEARCH_FIELD_H))
+            .flex()
+            .items_center()
+            .px(dp(m::SEARCH_FIELD_PAD_H))
+            .rounded(dp(metrics::RADIUS))
+            .bg(tokens.background)
+            .border(dp(1.))
+            .border_color(border)
             .text_color(tokens.on_background)
+            // A press on the frame's padding focuses the field too.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                focus_input.update(cx, |state, cx| state.focus(window, cx));
+            })
             .child(
-                CheckboxText::new(ids::SEARCH_HIGHLIGHT_ALL, highlight_all, "Highlight all")
-                    .on_toggle(move |on, _, cx| {
-                        toggle
-                            .update(cx, |this, cx| this.set_highlight_all(on, cx))
-                            .ok();
-                    }),
-            );
-        let on_next = cx.listener(|this, _: &DiffSearchNext, _, cx| this.navigate_search(1, cx));
-        let on_prev = cx.listener(|this, _: &DiffSearchPrev, _, cx| this.navigate_search(-1, cx));
-        Some(
-            SearchBar::new(
-                SEARCH_BAR_IDS,
-                input,
-                label,
-                (self.search.index, self.search.matches.len()),
-                Rc::new(move |_, cx| {
-                    prev.update(cx, |this, cx| this.navigate_search(-1, cx))
-                        .ok();
-                }),
-                Rc::new(move |_, cx| {
-                    next.update(cx, |this, cx| this.navigate_search(1, cx)).ok();
-                }),
-                Rc::new(move |window, cx| {
-                    close
-                        .update(cx, |this, cx| this.close_search(window, cx))
-                        .ok();
+                div().flex_1().min_w_0().child(
+                    field_input(
+                        Input::new(&input)
+                            .small()
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false),
+                    )
+                    .text_body2(),
+                ),
+            )
+            .test_support();
+        let counter = div()
+            .id(ids::SEARCH_COUNTER)
+            .flex_none()
+            .min_w(dp(m::SEARCH_COUNTER_MIN_W))
+            .px(dp(m::SEARCH_COUNTER_PAD_H))
+            .text_body2()
+            .whitespace_nowrap()
+            .text_color(if no_results {
+                tokens.error
+            } else {
+                tokens.on_background_secondary
+            })
+            .when(no_results, |c| c.child("No results"))
+            .when(total > 0, |c| {
+                c.child(format!("{} of {total}", self.search.index))
+            })
+            .test_support();
+        let weak = cx.entity().downgrade();
+        let navigate = |delta: isize| {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |this, cx| {
+                    this.navigate_search(delta, cx);
+                    this.focus_search_field(window, cx);
+                })
+                .ok();
+            }
+        };
+        let highlight_all = self.search.highlight_all;
+        let toggle = {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |this, cx| {
+                    this.set_highlight_all(!highlight_all, cx);
+                    this.focus_search_field(window, cx);
+                })
+                .ok();
+            }
+        };
+        let close = {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |this, cx| this.close_search(window, cx))
+                    .ok();
+            }
+        };
+        let panel = div()
+            .id(ids::SEARCH_PANEL)
+            .key_context(DIFF_SEARCH_CONTEXT)
+            // A popup over the list: presses on it are its own. They reach neither the rows and the text selection
+            // behind it nor the diff's root, which would take the keyboard from the field. The wheel still scrolls
+            // the list under it.
+            .block_mouse_except_scroll()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_action(cx.listener(|this, _: &DiffSearchNext, _, cx| this.navigate_search(1, cx)))
+            .on_action(cx.listener(|this, _: &DiffSearchPrev, _, cx| this.navigate_search(-1, cx)))
+            // Escape in the field: the keyboard goes back to the diff, so the next Ctrl+F opens the same pane.
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::input::Escape, window, cx| {
+                    this.close_search(window, cx)
                 }),
             )
-            .extra(checkbox)
-            .build(window, cx, |bar| {
-                bar.key_context(DIFF_SEARCH_CONTEXT)
-                    .on_action(on_next)
-                    .on_action(on_prev)
-            }),
-        )
+            .w(dp(m::SEARCH_PANEL_W))
+            .min_w(dp(m::SEARCH_PANEL_MIN_W))
+            .h(dp(m::SEARCH_PANEL_H))
+            .flex()
+            .items_center()
+            .gap(dp(m::SEARCH_PANEL_GAP))
+            .px(dp(m::SEARCH_PANEL_PAD))
+            .overflow_hidden()
+            .rounded(dp(metrics::RADIUS))
+            .bg(tokens.surface)
+            .border(dp(1.))
+            .border_color(tokens.popup_border())
+            .shadow(vec![BoxShadow {
+                color: tokens.menu_shadow(),
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(5.),
+                spread_radius: px(1.),
+                inset: false,
+            }])
+            .child(field)
+            .child(counter)
+            .child(panel_button(
+                PanelButton {
+                    id: ids::SEARCH_PREV,
+                    role: AppIcon::ArrowUp,
+                    tooltip: "Previous match",
+                    hint: Some("Shift+Enter"),
+                    toggled: false,
+                    enabled: total > 0,
+                },
+                navigate(-1),
+                &tokens,
+            ))
+            .child(panel_button(
+                PanelButton {
+                    id: ids::SEARCH_NEXT,
+                    role: AppIcon::ExpandMore,
+                    tooltip: "Next match",
+                    hint: Some("Enter"),
+                    toggled: false,
+                    enabled: total > 0,
+                },
+                navigate(1),
+                &tokens,
+            ))
+            .child(panel_button(
+                PanelButton {
+                    id: ids::SEARCH_HIGHLIGHT_ALL,
+                    role: AppIcon::HighlightAll,
+                    tooltip: "Highlight all matches",
+                    hint: None,
+                    toggled: highlight_all,
+                    enabled: true,
+                },
+                toggle,
+                &tokens,
+            ))
+            .child(panel_button(
+                PanelButton {
+                    id: ids::SEARCH_CLOSE,
+                    role: AppIcon::Close,
+                    tooltip: "Close",
+                    hint: Some("Esc"),
+                    toggled: false,
+                    enabled: true,
+                },
+                close,
+                &tokens,
+            ))
+            .test_support();
+        // The pane's top right corner: an unstyled row over the pane (no hitbox, so presses beside the panel go to
+        // the rows) that ends before the scrollbar or the split divider. The panel shrinks with a narrow pane down
+        // to its smallest width and then reaches into the other pane: from the old pane it grows to the right
+        // (it would leave the view on the left), from the new pane to the left.
+        let margin = metrics::dpx(m::SEARCH_PANEL_MARGIN, window);
+        let scrollbar = px(m::SCROLLBAR_W_PX);
+        let half_divider = metrics::dpx(m::SPLIT_DIVIDER_W / 2., window);
+        let old_pane_room =
+            self.list.viewport_bounds().size.width / 2. - margin * 2. - half_divider;
+        let old_pane_too_narrow = old_pane_room < metrics::dpx(m::SEARCH_PANEL_MIN_W, window);
+        let pane = div().absolute().top_0().flex().justify_end().pt(margin);
+        let pane = match self.search.side {
+            SelSide::Unified => pane.left_0().right_0().pl(margin).pr(margin + scrollbar),
+            SelSide::New => pane
+                .right_0()
+                .w_1_2()
+                .pl(margin + half_divider)
+                .pr(margin + scrollbar),
+            SelSide::Old => pane
+                .left_0()
+                .w_1_2()
+                .pl(margin)
+                .pr(margin + half_divider)
+                .when(old_pane_too_narrow, |pane| pane.justify_start()),
+        };
+        Some(pane.child(panel).into_any_element())
     }
+}
+
+/// A button of the search panel.
+struct PanelButton {
+    id: &'static str,
+    role: AppIcon,
+    tooltip: &'static str,
+    /// The key that does the same.
+    hint: Option<&'static str>,
+    /// A toggle that is on.
+    toggled: bool,
+    enabled: bool,
+}
+
+/// A square icon button of the search panel with an instant tooltip; a disabled one is dimmed and does nothing.
+fn panel_button(
+    button: PanelButton,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    tokens: &Tokens,
+) -> AnyElement {
+    let tokens = *tokens;
+    let color = if button.enabled {
+        tokens.on_background
+    } else {
+        tokens.disabled_content()
+    };
+    div()
+        .id(button.id)
+        .flex_none()
+        .size(dp(m::SEARCH_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(dp(metrics::RADIUS))
+        .when(button.toggled, |b| b.bg(tokens.on_background.alpha(0.2)))
+        .when(button.enabled, |b| {
+            b.cursor_pointer()
+                .when(!button.toggled, |b| {
+                    b.hover(move |s| s.bg(tokens.hover_layer()))
+                })
+                .active(move |s| s.bg(tokens.press_layer()))
+                .on_click(move |_, window, cx| on_click(window, cx))
+        })
+        .instant_tooltip(button.tooltip, button.hint.map(SharedString::from))
+        .child(icon(button.role, m::SEARCH_BUTTON_ICON, color))
+        .test_support()
+        .into_any_element()
 }
 
 #[cfg(test)]

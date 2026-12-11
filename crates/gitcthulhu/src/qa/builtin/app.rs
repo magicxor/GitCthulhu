@@ -151,9 +151,18 @@ pub(super) fn register(cx: &mut App) {
     register_verb(
         cx,
         Verb::new(
+            "open diff search",
+            "open diff search [old|new]",
+            "Opens the search of the selected repository's diff; in split mode over the old (left) or the new (right, default) version",
+            open_diff_search,
+        ),
+    );
+    register_verb(
+        cx,
+        Verb::new(
             "set diff highlight all",
             "set diff highlight all on|off",
-            "Ticks or clears \"Highlight all\" of the selected repository's diff search",
+            "Turns \"Highlight all matches\" of the selected repository's diff search on or off",
             set_diff_highlight_all,
         ),
     );
@@ -412,6 +421,29 @@ fn set_log_column(window: &mut Window, cx: &mut App, args: &Args) -> Result<Stri
     ctx.ui.update(cx, |ui, cx| ui.set_log_columns(columns, cx));
     ctx.with_tab(window, cx, |tab, _, cx| tab.save_log_columns(cx));
     Ok(format!("{name} {value}"))
+}
+
+fn open_diff_search(window: &mut Window, cx: &mut App, args: &Args) -> Result<String, String> {
+    use crate::diff::selection::SelSide;
+    let ctx = active_ctx(cx)?;
+    let side = match args.opt(0).map(|word| word.to_lowercase()).as_deref() {
+        None | Some("new") => SelSide::New,
+        Some("old") => SelSide::Old,
+        Some(other) => return Err(format!("'{other}' is not old or new")),
+    };
+    let mut opened = None;
+    ctx.with_tab(window, cx, |tab, window, cx| {
+        let diff = tab.views().diff.clone();
+        diff.update(cx, |diff, cx| {
+            diff.open_search(side, window, cx);
+            let search = diff.search();
+            opened = search.is_open().then(|| search.side());
+        });
+    });
+    match opened {
+        Some(side) => Ok(format!("{side:?}")),
+        None => Err("no text diff is shown".into()),
+    }
 }
 
 fn set_diff_highlight_all(

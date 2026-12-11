@@ -1,0 +1,21 @@
+# The log search: Ctrl+F opens the bar; matching rows get the bar at their start, the other rows are dimmed and the
+# whole row of the current match (the one previous / next moved to) is highlighted (08 §2.3).
+resize 1280x720
+set theme dark
+open repository rich
+wait idle
+key ctrl-f
+type e
+wait idle
+shot log-search-01-first-match
+key enter
+key enter
+wait idle
+shot log-search-02-third-match
+set theme light
+wait idle
+shot log-search-03-light
+set theme dark
+key escape
+wait idle
+assert no error

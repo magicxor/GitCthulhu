@@ -131,7 +131,8 @@ Exit codes: 0 passed, 1 a step failed, 2 usage error, 3 the gate refused, 101 pa
 
 - **Scenario language** (`tools/qa/scenarios/*.qa`, one step per line, `#` comments): `open repository <fixture|path>`,
   `select tab|log row|commit|branch|tag|stash|file|uncommitted row ...`, `open diff`, `set diff split|unified`,
-  `toggle diff`, `set diff highlight all on|off`, `open dialog <name>`, `open context menu <target>`, `open settings page <name>`, `set theme
+  `toggle diff`, `open diff search [old|new]`, `set diff highlight all on|off`, `open dialog <name>`,
+  `open context menu <target>`, `open settings page <name>`, `set theme
   dark|light|github-light|github-dark|gitkraken-light|gitkraken-dark`, `set log column <name> on|off`, `resize WxH`,
   `key`/`type`/`action`,
   `begin action <Name>` (no settle: for an operation that waits for a prompt), `wait idle`,

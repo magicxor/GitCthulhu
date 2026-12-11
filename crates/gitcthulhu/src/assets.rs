@@ -89,6 +89,7 @@ gpui_kit::assets::icon_assets!(
         FolderTree,
         Lock,
         Check,
+        Highlighter,
     ]
 );
 

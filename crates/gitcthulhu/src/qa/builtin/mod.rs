@@ -3,7 +3,7 @@
 //!
 //! | Area | Verbs |
 //! |---|---|
-//! | App | `new tab`, `open repository`, `select tab`, `close tab`, `reload`, `resize`, `set theme`, `set scale`, `set diff`, `toggle diff`, `set diff highlight all`, `set option`, `set log column`, `key`, `type`, `action`, `begin action`, `close dialog`, `close menu` |
+//! | App | `new tab`, `open repository`, `select tab`, `close tab`, `reload`, `resize`, `set theme`, `set scale`, `set diff`, `toggle diff`, `open diff search`, `set diff highlight all`, `set option`, `set log column`, `key`, `type`, `action`, `begin action`, `close dialog`, `close menu` |
 //! | Selection | `select uncommitted row`, `select log row`, `select commit`, `select branch`, `select tag`, `select stash`, `select file`, `clear file selection`, `open diff`, `open blame`, `open history`, `close view` |
 //! | Menus | `open context menu <target>` |
 //! | Dialogs | `open dialog <name>`, `open settings page <name>` |

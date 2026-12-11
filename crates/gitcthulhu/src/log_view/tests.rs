@@ -1363,6 +1363,88 @@ fn search_navigation_scrolls_without_select(cx: &mut TestAppContext) {
     });
 }
 
+/// The whole row of the current match is highlighted. Stepping to a match that is on screen moves the highlight
+/// without scrolling; a match that is off screen is scrolled into view.
+#[gpui_kit::test]
+fn search_highlights_the_current_match_row(cx: &mut TestAppContext) {
+    let (handle, _app, tab) = mount_seeded(cx, RepoSeed::linear(300), DEFAULT_SIZE);
+    let ui = ui_of(&tab, cx);
+    let view = view_of(&tab, cx);
+    frame(cx, handle, |window, cx| {
+        window.click(ids::SEARCH_BUTTON, cx)
+    });
+    cx.run_until_parked();
+    frame(cx, handle, |window, cx| window.input("Commit 1", cx));
+    settle_search(cx);
+    let search = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = ui.read(cx).log_search.clone().expect("searching");
+            (s.index, s.matches)
+        })
+    };
+    let highlighted = |cx: &mut TestAppContext, row: usize| {
+        // The first frame applies a pending scroll, the second shows its rows.
+        frame(cx, handle, |_, _| {});
+        frame(cx, handle, |window, _| {
+            window.try_find((ids::MATCH_CURRENT, row)).is_some()
+        })
+    };
+    let (index, matches) = search(cx);
+    assert_eq!(index, 1);
+    assert_eq!(
+        (matches[0], matches[1]),
+        (102, 103),
+        "'Commit 199' and 'Commit 198' are the first matches"
+    );
+    assert!(
+        highlighted(cx, matches[0]),
+        "the first match is scrolled into view and highlighted"
+    );
+    assert!(
+        !highlighted(cx, matches[1]),
+        "only the current match is highlighted"
+    );
+    frame(cx, handle, |window, _| {
+        assert!(
+            window.try_find((ids::MATCH_BAR, matches[1])).is_some(),
+            "the next match is on screen too"
+        );
+    });
+
+    // The next match is on screen: the highlight moves, the list stays.
+    let top = cx.update(|cx| view.read(cx).first_visible());
+    view.update(cx, |v, cx| v.navigate(1, cx));
+    assert!(highlighted(cx, matches[1]), "the highlight moved");
+    assert!(!highlighted(cx, matches[0]));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).first_visible()),
+        top,
+        "a match on screen does not scroll the list"
+    );
+
+    // The matches go on to 'Commit 100' (row 201), then to 'Commit 19' and 'Commit 18' 81 rows further down.
+    for _ in 0..100 {
+        view.update(cx, |v, cx| v.navigate(1, cx));
+    }
+    let (index, matches) = search(cx);
+    assert_eq!((index, matches[index - 1]), (102, 283));
+    assert!(
+        highlighted(cx, 283),
+        "a match off screen is scrolled into view and highlighted"
+    );
+    assert!(
+        cx.update(|cx| view.read(cx).first_visible()) > top,
+        "the list scrolled"
+    );
+
+    frame(cx, handle, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(
+        !highlighted(cx, 283),
+        "no highlight once the search is closed"
+    );
+}
+
 /// Enter / Shift+Enter in the field move one match (21 §2.12 `LogSearchNext` / `LogSearchPrev`), not two.
 #[gpui_kit::test]
 fn search_enter_steps_one_match(cx: &mut TestAppContext) {

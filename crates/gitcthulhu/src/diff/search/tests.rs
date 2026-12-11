@@ -84,6 +84,22 @@ fn non_ascii_needles_match_case_insensitively_on_char_boundaries() {
     assert_eq!(find("ПРИВЕТ мир", "привет"), vec![0.."ПРИВЕТ".len()]);
 }
 
+/// A letter that is not ASCII while its lowercase is (the Kelvin sign, U+212A, lowercases to `k`) matches an
+/// ASCII query as it matches its own spelling: both kinds of query fold case the same way.
+#[test]
+fn ascii_queries_fold_non_ascii_letters_too() {
+    let hay = "\u{212A}k 1 K";
+    let all = vec![0..3, 3..4, 7..8];
+    assert_eq!(find(hay, "k"), all, "an ASCII query finds the Kelvin sign");
+    assert_eq!(find(hay, "K"), all);
+    assert_eq!(find(hay, "\u{212A}"), all, "as its own spelling does");
+    assert_eq!(
+        find("Kk", "k"),
+        vec![0..1, 1..2],
+        "ASCII lines are matched as before"
+    );
+}
+
 #[test]
 fn step_wraps_around_in_both_directions() {
     assert_eq!(step_wrapping(0, 0, 1), 0, "no matches");

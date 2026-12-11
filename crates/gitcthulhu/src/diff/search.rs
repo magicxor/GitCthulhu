@@ -282,26 +282,29 @@ pub fn find_matches(doc: &DiffDoc, side: SelSide, query: &str, cancel: &CancelTo
 }
 
 /// A lowercased query.
-enum Needle {
-    /// ASCII only: matched byte by byte (a match can then only cover ASCII bytes, so it ends on char boundaries).
-    Ascii(Vec<u8>),
-    /// Lowercased chars, matched char by char.
-    Chars(Vec<char>),
+struct Needle {
+    /// The query in lowercased chars, matched char by char.
+    chars: Vec<char>,
+    /// An ASCII query in lowercased bytes, for ASCII lines: matched byte by byte.
+    ascii: Option<Vec<u8>>,
 }
 
 impl Needle {
     fn new(query: &str) -> Self {
-        if query.is_ascii() {
-            Self::Ascii(query.bytes().map(|b| b.to_ascii_lowercase()).collect())
-        } else {
-            Self::Chars(query.chars().flat_map(char::to_lowercase).collect())
+        Self {
+            chars: query.chars().flat_map(char::to_lowercase).collect(),
+            ascii: query
+                .is_ascii()
+                .then(|| query.bytes().map(|b| b.to_ascii_lowercase()).collect()),
         }
     }
 
     /// Calls `found` for every non-overlapping match in `hay`, left to right.
     fn find_all(&self, hay: &str, mut found: impl FnMut(Range<usize>)) {
-        match self {
-            Self::Ascii(needle) => {
+        match &self.ascii {
+            // Only an ASCII line: a letter that is not ASCII can still have an ASCII lowercase (the Kelvin sign
+            // lowercases to `k`), and the bytes would not show it.
+            Some(needle) if hay.is_ascii() => {
                 let bytes = hay.as_bytes();
                 let n = needle.len();
                 let mut i = 0;
@@ -314,10 +317,10 @@ impl Needle {
                     }
                 }
             }
-            Self::Chars(needle) => {
+            _ => {
                 let mut i = 0;
                 while i < hay.len() {
-                    match match_chars_at(hay, i, needle) {
+                    match match_chars_at(hay, i, &self.chars) {
                         Some(end) => {
                             found(i..end);
                             i = end;

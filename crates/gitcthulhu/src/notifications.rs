@@ -235,17 +235,12 @@ mod tests {
 
     use super::*;
     use crate::test_support::geometry::{
-        assert_height, assert_rect, bounds, init_visual, window_options,
+        assert_height, assert_rect, bounds, init_visual, open_window,
     };
 
     fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ToastHost>) {
         init_visual(cx);
-        cx.update(|cx| {
-            gpui_kit::open_window(window_options(1280., 720.), cx, |_, cx| {
-                cx.new(|_| ToastHost::new())
-            })
-            .expect("open the test window")
-        })
+        open_window(cx, 1280., 720., |_, cx| cx.new(|_| ToastHost::new()))
     }
 
     fn count(cx: &mut TestAppContext, host: &Entity<ToastHost>) -> usize {

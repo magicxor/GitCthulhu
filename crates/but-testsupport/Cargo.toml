@@ -21,7 +21,7 @@ but-core.workspace = true
 gix-testtools.workspace = true
 gix = { workspace = true, features = ["revision"] }
 anyhow.workspace = true
-termtree = "0.5.1"
+termtree = "1.0.0"
 regex = { workspace = true }
 snapbox = { workspace = true, optional = true, features = ["regex"] }
 

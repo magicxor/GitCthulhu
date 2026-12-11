@@ -867,7 +867,7 @@ fn index_worktree_entry(
                     ) else {
                         return Ok(None);
                     };
-                    side(source_dirwalk_entry_id, kind)
+                    side(source_dirwalk_entry_id.unwrap_or(null), kind)
                 }
             };
             let Some(kind) = disk_kind_to_entry_kind(

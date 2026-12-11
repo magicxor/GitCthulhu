@@ -675,13 +675,8 @@ fn click_ctrl_and_shift_select_in_one_list(cx: &mut TestAppContext) {
         "shift adds the range"
     );
     cx.update_window(handle, |_, window, cx| {
-        click_with(
-            window,
-            cx,
-            row(1),
-            Modifiers::secondary_key(),
-            MouseButton::Left,
-        );
+        let secondary = Modifiers::secondary_key(cx);
+        click_with(window, cx, row(1), secondary, MouseButton::Left);
     })
     .expect("window");
     assert_eq!(
@@ -979,11 +974,12 @@ fn header_buttons_stage_all_and_selected(cx: &mut TestAppContext) {
     ));
     cx.update_window(handle, |_, window, cx| {
         window.click(rid(ids::UNSTAGED.row, 0), cx);
+        let secondary = Modifiers::secondary_key(cx);
         click_with(
             window,
             cx,
             rid(ids::UNSTAGED.row, 1),
-            Modifiers::secondary_key(),
+            secondary,
             MouseButton::Left,
         );
         window.render_frame(cx);

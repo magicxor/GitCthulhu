@@ -275,9 +275,9 @@ RUN . /etc/os-release \
  && rm -rf /var/lib/apt/lists/*
 # Zig for but-tty (libghostty-vt-sys). Keep the version in sync with .github/actions/setup-zig; the
 # checksums are the ones in https://ziglang.org/download/index.json.
-ARG ZIG_VERSION=0.17.0
-ARG ZIG_SHA256_X86_64=1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
-ARG ZIG_SHA256_AARCH64=9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256_X86_64=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG ZIG_SHA256_AARCH64=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
 RUN arch="$(uname -m)" \
  && case "$arch" in x86_64) sha="$ZIG_SHA256_X86_64";; aarch64) sha="$ZIG_SHA256_AARCH64";; *) echo "no Zig for $arch"; exit 1;; esac \
  && curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-${arch}-linux-${ZIG_VERSION}.tar.xz" \

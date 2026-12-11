@@ -732,14 +732,9 @@ mod lines {
             Err(err) if err.error_len().is_none() => return encoding_rs::UTF_8,
             Err(_) => {}
         }
-        let mut detector = chardetng::EncodingDetector::new();
+        let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
         detector.feed(sample, true);
-        let (encoding, confident) = detector.guess_assess(None, true);
-        if confident {
-            encoding
-        } else {
-            encoding_rs::UTF_8
-        }
+        detector.guess(None, chardetng::Utf8Detection::Allow)
     }
 
     fn decode<'a>(encoding: &'static encoding_rs::Encoding, bytes: &'a [u8]) -> Cow<'a, str> {

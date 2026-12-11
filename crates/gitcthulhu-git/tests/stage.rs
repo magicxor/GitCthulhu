@@ -751,12 +751,11 @@ fn utf16le(text: &str) -> Vec<u8> {
 }
 
 /// A UTF-16 `working-tree-encoding` file: its raw lines do not line up with the git form (a newline is two bytes),
-/// so the direct edit cannot be used, and gix's checkout conversion cannot encode UTF-16 (it writes UTF-8), so the
-/// whole-file path fails its round-trip check. The discard is refused and the file left alone; with the worktree file
-/// deleted (nothing on disk to compare with) the written file would not clean back to the expected content, so that
-/// is refused as well instead of writing UTF-8 where Git writes UTF-16.
+/// so the direct edit cannot be used. The checkout conversion reproduces the file, so the discard rewrites the whole
+/// file through it and the unselected change survives, still as UTF-16. With the worktree file deleted (nothing on
+/// disk to preserve) it writes what a checkout of the result writes.
 #[test]
-fn discard_refused_for_utf16_working_tree_encoding() {
+fn discard_with_utf16_working_tree_encoding_rewrites_the_whole_file() {
     let env = TestEnv::new();
     let t = env.repo("r");
     t.write(".gitattributes", b"f working-tree-encoding=UTF-16LE\n");
@@ -767,27 +766,23 @@ fn discard_refused_for_utf16_working_tree_encoding() {
         b"a\nb\nc\n".as_bstr(),
         "the index holds UTF-8"
     );
-    let modified = utf16le("a\nB\nc\nd\n");
-    t.write("f", &modified);
+    t.write("f", utf16le("a\nB\nc\nd\n"));
     let repo = t.open();
-    expect_partial_block(
-        discard_sel(&t, &repo, &unstaged_req(&t, "f", lines(&[rem(2), add(2)]))),
-        PartialBlock::UnsafeRoundTrip,
-    );
+    discard_sel(&t, &repo, &unstaged_req(&t, "f", lines(&[rem(2), add(2)])))
+        .expect("a lossless encoding is not refused");
     assert_eq!(
         t.read("f").as_bstr(),
-        modified.as_bstr(),
-        "the refused discard left the file alone"
+        utf16le("a\nb\nc\nd\n").as_bstr(),
+        "line b restored, the added line kept, the file is still UTF-16"
     );
 
     std::fs::remove_file(t.path.join("f")).expect("the file can be deleted");
-    expect_partial_block(
-        discard_sel(&t, &repo, &unstaged_req(&t, "f", lines(&[rem(1)]))),
-        PartialBlock::UnsafeRoundTrip,
-    );
-    assert!(
-        !t.path.join("f").exists(),
-        "no wrongly encoded file was written"
+    discard_sel(&t, &repo, &unstaged_req(&t, "f", lines(&[rem(1)])))
+        .expect("a deleted file is written like a checkout writes it");
+    assert_eq!(
+        t.read("f").as_bstr(),
+        utf16le("a\n").as_bstr(),
+        "the restored line is written as UTF-16, as Git writes it"
     );
     assert_eq!(
         t.index_blob("f").as_bstr(),

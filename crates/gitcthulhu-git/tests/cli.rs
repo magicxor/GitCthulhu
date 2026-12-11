@@ -683,7 +683,7 @@ fn cancel_kills_process_tree() {
         })
     };
 
-    let mut sys = sysinfo::System::new();
+    let mut sys = sysinfo::System::new().expect("the system's process table is readable");
     let mut victims = Vec::new();
     wait_until("the slow alias to start", Duration::from_secs(20), || {
         victims = descendants_named(&mut sys, &[sleeper]);
@@ -733,7 +733,7 @@ fn cancel_commit_while_index_is_locked(
             cli::run_checked(&repo, cmd, &OpContext::silent(cancel), OpClass::Commit)
         })
     };
-    let mut sys = sysinfo::System::new();
+    let mut sys = sysinfo::System::new().expect("the system's process table is readable");
     wait_until(
         "the hook to run with the index locked",
         Duration::from_secs(20),

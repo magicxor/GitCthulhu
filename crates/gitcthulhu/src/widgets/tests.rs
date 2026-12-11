@@ -580,20 +580,15 @@ fn clicks_with_modifiers_reach_file_rows(cx: &mut TestAppContext) {
         div()
             .child(
                 FileRow::new("row-a", "src/lib.rs", ChangeKind::Modified)
-                    .on_click(move |ev, _, _| log.borrow_mut().push(ev.modifiers().secondary())),
+                    .on_click(move |ev, _, cx| log.borrow_mut().push(ev.modifiers().secondary(cx))),
             )
             .into_any_element()
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_height(window, "row-a", 38.);
-        click_with(
-            window,
-            cx,
-            "row-a",
-            gpui_kit::Modifiers::secondary_key(),
-            gpui_kit::MouseButton::Left,
-        );
+        let secondary = gpui_kit::Modifiers::secondary_key(cx);
+        click_with(window, cx, "row-a", secondary, gpui_kit::MouseButton::Left);
         assert_eq!(
             seen.borrow().as_slice(),
             [true],

@@ -919,7 +919,7 @@ pub mod testing {
     type Hook = Arc<dyn Fn() + Send + Sync>;
 
     static AFTER_KILL: parking_lot::Mutex<Vec<(u64, PathBuf, Hook)>> =
-        parking_lot::const_mutex(Vec::new());
+        parking_lot::Mutex::new(Vec::new());
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
     /// Unregisters its hook when dropped.

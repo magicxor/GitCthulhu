@@ -574,11 +574,7 @@ pub(crate) fn prepare_text(
         } else {
             resource.kind
         };
-        let id = if resource.worktree || side.is_none() {
-            null
-        } else {
-            resource.id
-        };
+        let id = (!resource.worktree && side.is_some()).then_some(resource.id);
         cache
             .set_resource(id, tree_kind(kind), resource.path, role, &repo.objects)
             .map_err(|err| GitError::Other(err.into()))?;
@@ -597,10 +593,10 @@ pub(crate) fn prepare_text(
         || matches!(prepared.new.data, Data::Binary { .. })
         || matches!(prepared.operation, Operation::SourceOrDestinationIsBinary);
     let algorithm = match prepared.operation {
-        Operation::InternalDiff { algorithm } => algorithm,
-        Operation::ExternalCommand { .. } | Operation::SourceOrDestinationIsBinary => {
-            repo.diff_algorithm()?
-        }
+        Operation::InternalDiff { algorithm, .. } => algorithm,
+        Operation::ExternalCommand { .. }
+        | Operation::SourceOrDestinationIsBinary
+        | Operation::NeitherExists => repo.diff_algorithm()?,
     };
     Ok(Prepared {
         binary,

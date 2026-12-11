@@ -3,7 +3,7 @@
 //! GPUI key names and modifiers onto libghostty's (ported from the old `but-gpui` view, 18 §4.1).
 
 use but_tty::{Key, Mods, mouse};
-use gpui_kit::{KeyBinding, Keystroke, Modifiers, MouseButton, NoAction};
+use gpui_kit::{App, KeyBinding, Keystroke, Modifiers, MouseButton, NoAction};
 
 use super::TERMINAL_CONTEXT;
 
@@ -13,13 +13,13 @@ const TOGGLE_KEY: &str = "ctrl-`";
 /// `NoAction` bindings in the `Terminal` context: every app binding of an ancestor context (`ANCESTOR_KEYS`) but
 /// the toggle, and Tab / Shift+Tab, so these keys reach the terminal's key handler (gpui-pre `keymap.rs`: a
 /// `NoAction` binding in a deeper context suppresses the out-ranked bindings).
-pub(super) fn bindings() -> Vec<KeyBinding> {
+pub(super) fn bindings(cx: &App) -> Vec<KeyBinding> {
     crate::actions::ANCESTOR_KEYS
         .iter()
         .map(|(key, _)| *key)
         .filter(|key| *key != TOGGLE_KEY)
         .chain(["tab", "shift-tab"])
-        .map(|key| KeyBinding::new(key, NoAction, Some(TERMINAL_CONTEXT)))
+        .map(|key| crate::actions::key_binding(key, NoAction, Some(TERMINAL_CONTEXT), cx))
         .collect()
 }
 
@@ -118,8 +118,8 @@ pub(super) fn rectangle(modifiers: Modifiers) -> bool {
 }
 
 /// Whether Cmd alone (Ctrl alone off macOS) is held, for a click to open the link under the pointer.
-pub(super) fn follows_links(modifiers: Modifiers) -> bool {
-    modifiers == Modifiers::secondary_key()
+pub(super) fn follows_links(modifiers: Modifiers, cx: &App) -> bool {
+    modifiers == Modifiers::secondary_key(cx)
 }
 
 /// The physical key GPUI names `key`, for the encoder to look up what to send.

@@ -47,7 +47,7 @@ fn lock(repo: &gix::Repository) -> Result<gix::lock::File, OplogError> {
         repo.index_path(),
         gix::lock::acquire::Fail::AfterDurationWithBackoff(LOCK_TIMEOUT),
         None,
-        0,
+        gix::fs::SharedPermissions::Umask,
     )
     .map_err(|err| {
         let path = repo.index_path().with_extension("lock");

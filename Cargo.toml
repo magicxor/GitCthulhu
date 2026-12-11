@@ -39,23 +39,19 @@ resolver = "2"
 repository = "https://github.com/gitcthulhu/gitcthulhu"
 authors = ["The GitCthulhu developers"]
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 
 [workspace.dependencies]
 but-testsupport = { path = "crates/but-testsupport" }
 but-core = { path = "crates/but-core" }
 but-db = { path = "crates/but-db" }
-but-path = { path = "crates/but-path" }
 but-github = { path = "crates/but-github" }
 but-gitlab = { path = "crates/but-gitlab" }
 but-bitbucket = { path = "crates/but-bitbucket" }
 but-error = { path = "crates/but-error" }
 but-serde = { path = "crates/but-serde" }
 but-update = { path = "crates/but-update" }
-but-installer = { path = "crates/but-installer" }
 but-secret = { path = "crates/but-secret" }
-but-askpass = { path = "crates/but-askpass" }
-but-project-handle = { path = "crates/but-project-handle" }
 but-forge-storage = { path = "crates/but-forge-storage" }
 but-utils = { path = "crates/but-utils" }
 but-forge = { path = "crates/but-forge" }
@@ -68,24 +64,26 @@ gitbutler-git = { path = "crates/gitbutler-git" }
 gitbutler-filemonitor = { path = "crates/gitbutler-filemonitor" }
 
 # Bundled to ensure a consistent SQLite version across all platforms.
-rusqlite = { version = "0.39.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 backoff = "0.4.0"
-bstr = "1.12.1"
+bstr = "1.14.0"
 # Add the `tracing` or `tracing-detail` features to see more of gitoxide in the logs. Useful to see which programs it invokes.
 # When adjusting this, update `gix-testtools` as well!
-gix = { version = "0.90.0", git = "https://github.com/GitoxideLabs/gitoxide", rev = "4dc73c31afa936828fca5bbf69ada5a94c480d43", default-features = false, features = [
+gix = { version = "0.91.0", git = "https://github.com/GitoxideLabs/gitoxide", rev = "06ab439f13287279415a032f3128eb9395a6bb7e", default-features = false, features = [
     "sha1",
     "sha256",
     "anyhow",
     "auto-chain-error",
-    "zlib-sirocco"
+    "zlib-sirocco",
+    # The `gix::fs` re-export: a default feature, which `default-features = false` drops.
+    "unstable",
 ] }
-gix-testtools = { version = "0.22.0", git = "https://github.com/GitoxideLabs/gitoxide", rev = "4dc73c31afa936828fca5bbf69ada5a94c480d43" }
-uuid = { version = "1.23", features = ["v4", "serde"] }
+gix-testtools = { version = "0.23.0", git = "https://github.com/GitoxideLabs/gitoxide", rev = "06ab439f13287279415a032f3128eb9395a6bb7e" }
+uuid = { version = "1.29", features = ["v4", "serde"] }
 serde = { version = "1.0", features = ["derive", "std"] }
-serde_json = "1.0.148"
-thiserror = "2.0.17"
-tokio = { version = "1.50.0", default-features = false }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false }
 keyring = { version = "3.6.3", features = [
     "apple-native",
     "windows-native",
@@ -94,61 +92,61 @@ keyring = { version = "3.6.3", features = [
     "async-io",
     "crypto-rust",
 ] }
-anyhow = "1.0.100"
-parking_lot = "0.12.4"
+anyhow = "1.0.105"
+parking_lot = "0.13.0"
 boolean-enums = { version = "0.4.1", features = ["serde"] }
-futures = "0.3.31"
-toml = "0.9.10"
+futures = "0.3.34"
+toml = "1.2.3"
 tracing = "0.1.44"
-tempfile = "3.24"
-rand = "0.9.3"
-nix = "0.30.0"
-libc = "0.2.189"
-dirs = "6.0.0"
-reqwest = { version = "0.13.3", default-features = false, features = [
+tempfile = "3.27"
+rand = "0.10.5"
+nix = "0.32.0"
+libc = "0.2.191"
+dirs = "7.0.0"
+reqwest = { version = "0.13.5", default-features = false, features = [
     "rustls",
     "json",
     "query",
     "stream",
 ] }
-chrono = { version = "0.4.42", default-features = false, features = ["std"] }
-sha2 = "0.10"
-base64 = "0.22"
-notify = "8.2.0"
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+sha2 = "0.11"
+base64 = "0.23"
+notify = "9.0.0"
 # TODO: use a release containing the no-follow APIs needed on Windows (notify-rs/notify#716).
-file-id = { git = "https://github.com/notify-rs/notify", rev = "978fe719b066a8ce76b9a9d346546b1569eecfb6", version = "0.2.3" }
-snapbox = { version = "0.6.23", features = ["json"] }
-url = "2.5.7"
-schemars = { version = "1.2.0", default-features = false, features = [
+file-id = { git = "https://github.com/notify-rs/notify", rev = "7edda71990a9c7f05c3e5e64cf873e1f0652d858", version = "0.2.3" }
+snapbox = { version = "1.2.2", features = ["json"] }
+url = "2.5.9"
+schemars = { version = "1.2.3", default-features = false, features = [
     "std",
     "derive",
     "uuid1",
     "preserve_order",
 ] }
-async-openai = { version = "0.38.2", default-features = false, features = [
+async-openai = { version = "0.43.0", default-features = false, features = [
     "rustls",
     "chat-completion",
 ] }
-regex = { version = "1.11.3", default-features = false, features = [
+regex = { version = "1.13.2", default-features = false, features = [
     "std",
     "unicode",
 ] }
-sysinfo = { version = "0.37.2", default-features = false }
+sysinfo = { version = "0.40.5", default-features = false }
 nonempty = "0.12.0"
 urlencoding = "2.1"
-smallvec = "1.15.1"
+smallvec = "1.16.6"
 bitflags = "2.13"
-similar = "2.7"
-infer = "0.19"
-lru = "0.18"
+similar = "3.2"
+infer = "0.22"
+lru = "0.19"
 semver = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry", "env-filter", "ansi"] }
 encoding_rs = "0.8"
-proptest = "1.7"
+proptest = "1.12"
 
 [patch.crates-io]
 # Keep dependencies that use the crates.io `gix` on the same git revision as the workspace.
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "4dc73c31afa936828fca5bbf69ada5a94c480d43" }
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "06ab439f13287279415a032f3128eb9395a6bb7e" }
 
 [workspace.lints.clippy]
 # Note that `all` doesn't include everything, so extra lints should be added here.
@@ -234,7 +232,7 @@ gpui-component = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 taffy = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }
 smol = { opt-level = 3 }

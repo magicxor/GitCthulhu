@@ -29,7 +29,9 @@ gix = { workspace = true, features = [
     "merge",
     "worktree-mutation",
 ] }
-chardetng = "0.1.17"
+chardetng = "1.0.0"
+# decoding (chardetng's encoding type, which it takes without `alloc`)
+encoding_rs.workspace = true
 
 # for `id`
 uuid.workspace = true

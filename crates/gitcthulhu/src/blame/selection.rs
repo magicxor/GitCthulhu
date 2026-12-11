@@ -261,14 +261,6 @@ impl CodeLine {
     }
 }
 
-impl IntoElement for CodeLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for CodeLine {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -374,14 +366,6 @@ impl CodeColumn {
             row_h,
             scroll,
         }
-    }
-}
-
-impl IntoElement for CodeColumn {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

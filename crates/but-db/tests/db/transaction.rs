@@ -152,7 +152,7 @@ fn deferred_savepoint_write_after_concurrent_commit_returns_busy_snapshot() -> a
         .expect_err("stale read snapshot cannot be promoted to writer");
     assert_eq!(err.sqlite_error_code(), Some(ErrorCode::DatabaseBusy));
     assert_eq!(
-        err.sqlite_error().map(|err| err.extended_code),
+        err.sqlite_error().map(|err| err.extended_code.get()),
         Some(ffi::SQLITE_BUSY_SNAPSHOT),
         "expected BUSY_SNAPSHOT extended code for stale snapshot write-upgrade"
     );

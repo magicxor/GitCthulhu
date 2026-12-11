@@ -96,7 +96,8 @@ fn write_merged_worktree(
     // Reopen to ensure that there is no "object memory" (i.e. all object
     // writes actually happen on disk). With the caller's open options: the worktree is written
     // with the configuration (`core.autocrlf`, filters) the caller reads it with.
-    let mut repo = gix::open_opts(repo.git_dir(), repo.open_options().clone())?;
+    let mut repo = repo.clone();
+    repo.reload()?;
     // Like Git, don't write over an unresolved conflict, as the write would replace its stages.
     let mut conflicted: Vec<_> = index
         .entries
@@ -132,11 +133,14 @@ fn write_merged_worktree(
                 if !conflict.is_unresolved(unresolved) {
                     continue;
                 }
-                let [base, ours, theirs] = conflict.entries();
-                if base.is_some_and(|c| c.mode.is_tree())
-                    || ours.is_some_and(|c| c.mode.is_tree())
-                    || theirs.is_some_and(|c| c.mode.is_tree())
-                {
+                // gix moves the file of such a conflict aside (`a~ours`) and records its stages
+                // there. The index edit of the checkout knows the paths it writes only, and
+                // would leave the entry of `a` as it was, so the conflict is refused. The
+                // stages are files, so the directory shows in the changes that conflict.
+                let is_tree = |change: &gix::diff::tree_with_rewrites::Change| {
+                    change.entry_mode().is_tree() || change.source_entry_mode_and_id().0.is_tree()
+                };
+                if is_tree(&conflict.ours) || is_tree(&conflict.theirs) {
                     bail_precondition!(
                         "Cannot checkout file-directory conflict: {}",
                         conflict.ours.location()

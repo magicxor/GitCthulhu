@@ -302,13 +302,8 @@ fn single_selection_only(cx: &mut TestAppContext) {
         assert_eq!(files.paths.first(), Some(&RelaPath::from("docs/guide.md")));
     });
     cx.update_window(handle, |_, window, cx| {
-        click_with(
-            window,
-            cx,
-            row(1),
-            Modifiers::secondary_key(),
-            MouseButton::Left,
-        );
+        let secondary = Modifiers::secondary_key(cx);
+        click_with(window, cx, row(1), secondary, MouseButton::Left);
     })
     .expect("window");
     cx.run_until_parked();

@@ -25,9 +25,9 @@ use gpui_kit::base::{
     TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
 };
 use gpui_kit::{
-    AnyElement, App, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyledText,
-    Subscription, Window, WindowId,
+    AnyElement, App, FocusHandle, HitboxBehavior, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyledText, Subscription, Window,
+    WindowId,
 };
 
 use self::geometry::{CellRun, Frame};
@@ -569,8 +569,8 @@ fn install_listeners(shared: &Shared, window: &mut Window) {
 /// Registers the selection's key bindings (`secondary-c` / `secondary-a` in the `Diff` context) and their handlers.
 pub fn register(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-c", CopySelection, Some(DIFF_CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAll, Some(DIFF_CONTEXT)),
+        crate::actions::key_binding("secondary-c", CopySelection, Some(DIFF_CONTEXT), cx),
+        crate::actions::key_binding("secondary-a", SelectAll, Some(DIFF_CONTEXT), cx),
     ]);
     // The fallback when the focused diff root has no `DiffSelection::key_actions`: the diff painted last.
     cx.on_action(|_: &CopySelection, cx: &mut App| match active() {

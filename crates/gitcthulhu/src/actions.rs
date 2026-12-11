@@ -2,7 +2,7 @@
 //! own actions in their `register(cx)` (`registry.rs`); they never bind keys in the `AppView` or `RepoView`
 //! contexts.
 
-use gpui_kit::{App, KeyBinding, NoAction};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction};
 
 /// Key context of the window content (AppView).
 pub const APP_CONTEXT: &str = "AppView";
@@ -87,31 +87,52 @@ fn bound_on_this_platform(keystroke: &str) -> bool {
     !(cfg!(target_os = "macos") && matches!(keystroke, "alt-left" | "alt-right"))
 }
 
+/// The binding of `keystrokes` to `action` in `context`, where `secondary-` in `keystrokes` is the main modifier
+/// of the system the app runs on (Cmd on macOS, Ctrl elsewhere). `KeyBinding::new` takes explicit modifiers
+/// only; keystrokes without `secondary-` are bound by it, as before.
+pub fn key_binding(
+    keystrokes: &'static str,
+    action: impl Action,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
+    if !keystrokes.contains("secondary-") {
+        return KeyBinding::new(keystrokes, action, context);
+    }
+    let context = context.map(|context| {
+        KeyBindingContextPredicate::parse(context)
+            .expect("a valid key context")
+            .into()
+    });
+    KeyBinding::load(keystrokes, Box::new(action), context, false, None, cx)
+        .expect("valid keystrokes")
+}
+
 /// The G0 key bindings, one per [`ANCESTOR_KEYS`] entry bound on this platform.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(cx: &App) -> Vec<KeyBinding> {
     ANCESTOR_KEYS
         .iter()
         .filter(|(key, _)| bound_on_this_platform(key))
         .map(|&(key, context)| {
             let context = Some(context);
             match key {
-                "secondary-t" => KeyBinding::new(key, NewTab, context),
-                "secondary-w" => KeyBinding::new(key, CloseTab, context),
-                "alt-left" | "ctrl-shift-tab" => KeyBinding::new(key, PrevTab, context),
-                "alt-right" | "ctrl-tab" => KeyBinding::new(key, NextTab, context),
-                "secondary-o" => KeyBinding::new(key, OpenRepository, context),
-                "secondary-alt-s" => KeyBinding::new(key, OpenSettings, context),
-                "secondary-u" => KeyBinding::new(key, Pull, context),
-                "secondary-p" => KeyBinding::new(key, Push, context),
-                "secondary-b" => KeyBinding::new(key, CreateBranch, context),
-                "secondary-s" => KeyBinding::new(key, Stash, context),
-                "secondary-shift-s" => KeyBinding::new(key, PopStash, context),
-                "f5" | "secondary-r" => KeyBinding::new(key, Refresh, context),
-                "escape" => KeyBinding::new(key, CloseLastView, context),
-                "secondary-z" => KeyBinding::new(key, Undo, context),
-                "secondary-shift-z" | "ctrl-y" => KeyBinding::new(key, Redo, context),
-                "ctrl-`" => KeyBinding::new(key, ToggleTerminal, context),
-                "secondary-f" => KeyBinding::new(key, Find, context),
+                "secondary-t" => key_binding(key, NewTab, context, cx),
+                "secondary-w" => key_binding(key, CloseTab, context, cx),
+                "alt-left" | "ctrl-shift-tab" => key_binding(key, PrevTab, context, cx),
+                "alt-right" | "ctrl-tab" => key_binding(key, NextTab, context, cx),
+                "secondary-o" => key_binding(key, OpenRepository, context, cx),
+                "secondary-alt-s" => key_binding(key, OpenSettings, context, cx),
+                "secondary-u" => key_binding(key, Pull, context, cx),
+                "secondary-p" => key_binding(key, Push, context, cx),
+                "secondary-b" => key_binding(key, CreateBranch, context, cx),
+                "secondary-s" => key_binding(key, Stash, context, cx),
+                "secondary-shift-s" => key_binding(key, PopStash, context, cx),
+                "f5" | "secondary-r" => key_binding(key, Refresh, context, cx),
+                "escape" => key_binding(key, CloseLastView, context, cx),
+                "secondary-z" => key_binding(key, Undo, context, cx),
+                "secondary-shift-z" | "ctrl-y" => key_binding(key, Redo, context, cx),
+                "ctrl-`" => key_binding(key, ToggleTerminal, context, cx),
+                "secondary-f" => key_binding(key, Find, context, cx),
                 other => unreachable!("ANCESTOR_KEYS entry {other} has no action"),
             }
         })
@@ -119,11 +140,11 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 /// The processing overlay's bindings: `NoAction` for every ancestor key (it swallows all keys), Escape cancels.
-pub fn processing_bindings() -> Vec<KeyBinding> {
+pub fn processing_bindings(cx: &App) -> Vec<KeyBinding> {
     let mut bindings: Vec<KeyBinding> = ANCESTOR_KEYS
         .iter()
         .filter(|(key, _)| *key != "escape")
-        .map(|(key, _)| KeyBinding::new(key, NoAction, Some(PROCESSING_CONTEXT)))
+        .map(|(key, _)| key_binding(key, NoAction, Some(PROCESSING_CONTEXT), cx))
         .collect();
     bindings.push(KeyBinding::new(
         "escape",
@@ -135,7 +156,7 @@ pub fn processing_bindings() -> Vec<KeyBinding> {
 
 /// Binds the G0 keys, then lets every region register its own (`registry::register_all`).
 pub fn init(cx: &mut App) {
-    cx.bind_keys(bindings());
-    cx.bind_keys(processing_bindings());
+    cx.bind_keys(bindings(cx));
+    cx.bind_keys(processing_bindings(cx));
     crate::registry::register_all(cx);
 }

@@ -3,7 +3,6 @@
 //! colour merged into one quad), then one shaped line per run held to the cells by `force_width`, so a run is shaped
 //! again only when it changes (GPUI's line-layout cache), then underlines and strike-throughs.
 
-use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -230,17 +229,12 @@ pub(super) fn paint_rows(
                 underline: None,
                 strikethrough: None,
             };
-            // Keyed by the text's hash: an unchanged run hits the layout cache without allocating its text.
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            text.hash(&mut hasher);
             // Held to the cells, as a glyph from a fallback font may be wider or narrower.
-            let line = window.text_system().shape_line_by_hash(
-                hasher.finish(),
-                text.len(),
+            let line = window.text_system().shape_line(
+                text.to_owned().into(),
                 style.font_size,
                 &[text_run],
                 Some(cell.width),
-                || text.to_owned().into(),
             );
             let origin = grid.cell_origin(column, y);
             line.paint(origin, cell.height, TextAlign::Left, None, window, cx)

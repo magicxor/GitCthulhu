@@ -18,7 +18,7 @@ use std::{
 };
 
 use gix::bstr::ByteSlice;
-use rand::{Rng, SeedableRng};
+use rand::RngExt as _;
 
 use crate::executor::tokio::{TokioAskpassServer, stat};
 use crate::executor::{AskpassServer, FileStat, Pid, Socket};
@@ -268,7 +268,7 @@ impl AskpassSession {
         let server = server.map_err(AskpassError::AskpassServer)?;
 
         // NB: StdRng is always a cryptographically secure random generator.
-        let secret = rand::rngs::StdRng::from_os_rng()
+        let secret = rand::make_rng::<rand::rngs::StdRng>()
             .sample_iter(&rand::distr::Alphanumeric)
             .take(ASKPASS_SECRET_LENGTH)
             .map(char::from)
@@ -408,7 +408,7 @@ fn process_image_path(pid: Pid) -> Result<PathBuf, AskpassError> {
     #[cfg(windows)]
     let pid_u32: u32 = pid;
     let sysinfo_pid = sysinfo::Pid::from_u32(pid_u32);
-    let mut system = sysinfo::System::new();
+    let mut system = sysinfo::System::new().map_err(|_| AskpassError::NoSuchPid(pid))?;
     // Only the image path of this one process is needed.
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::Some(&[sysinfo_pid]),

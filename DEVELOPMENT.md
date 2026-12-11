@@ -7,7 +7,7 @@ GitCthulhu is one Rust workspace (`crates/`). [`crates/AGENTS.md`](crates/AGENTS
 
 | Group | Crates |
 | --- | --- |
-| GUI | `gitcthulhu`: the binary (gpui-kit 0.7.3, pinned), plus the helper programs `gitcthulhu-askpass` and `gitcthulhu-editor` |
+| GUI | `gitcthulhu`: the binary (gpui-kit 0.13.0, pinned), plus the helper programs `gitcthulhu-askpass` and `gitcthulhu-editor` |
 | Git backend | `gitcthulhu-git`: plain-Git backend, blocking API, no GPUI; `gitcthulhu-oplog`: snapshot undo/redo |
 | Services | `gitcthulhu-services`: forge, AI and update services over the crates below, no GPUI |
 | Preserved from GitButler | `but-forge`, `but-forge-storage`, `but-github`, `but-gitlab`, `but-bitbucket`, `but-secret` (forges and keychain), `but-llm` (AI), `but-tty` (terminal emulation, libghostty-vt), `but-update`, `but-installer`, `but-db` |

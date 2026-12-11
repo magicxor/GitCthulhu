@@ -1,8 +1,8 @@
 [package]
 name = "gitcthulhu"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 publish = false
 description = "GitCthulhu: a plain Git GUI client on gpui-kit"
 default-run = "gitcthulhu"                            # `cargo run -p gitcthulhu` starts the GUI
@@ -33,7 +33,7 @@ test-support = ["gpui-kit/test-support"]
 qa = ["dep:png", "dep:raw-window-handle", "dep:windows-sys", "dep:keyring", "services"]   # in-process QA scenario runner + capture-only screenshots (src/qa, tools/qa); never in releases
 
 [dependencies]
-gpui-kit = { version = "=0.7.3" }                     # default features: component + assets
+gpui-kit = { version = "=0.13.0" }                    # default features: component + assets
 gitcthulhu-git = { workspace = true }                 # no `serde` feature: rebase plans are never persisted
 gitcthulhu-oplog = { workspace = true }
 gitcthulhu-services = { workspace = true, optional = true }
@@ -56,7 +56,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "dump-load", "regex-fancy"] }
-two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 shell-words = { version = "1", optional = true }
 # Screenshot capture of the app's own window (feature `qa`, Windows only: PrintWindow); versions already in Cargo.lock.
 png = { version = "0.18", optional = true }
@@ -64,12 +64,12 @@ raw-window-handle = { version = "0.6", optional = true }
 keyring = { workspace = true, optional = true }          # qa: an in-memory keychain for the fake forge scenarios (X4)
 
 [dev-dependencies]
-gpui-kit = { version = "=0.7.3", features = ["test-support"] }
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 tempfile.workspace = true
 keyring.workspace = true                              # in-memory keychain for the forge tests (X4)
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

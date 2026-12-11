@@ -8,8 +8,9 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, AppContext as _, Bounds, Context, ElementId, Entity, IntoElement,
-    Pixels, Point, Render, TestAppContext, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    IntoElement, Pixels, Point, Render, TestAppContext, Window, WindowBounds, WindowOptions, point,
+    px, size,
 };
 
 /// Tolerance of the layout assertions in pixels.
@@ -178,6 +179,25 @@ impl Render for Probe {
     }
 }
 
+/// Opens a headless `w` x `h` window at the origin that shows the view `build` returns.
+///
+/// The window is there when this returns, with the root around the view that `gpui_kit::open_window` gives the
+/// application's window, which opens on a later turn of the loop.
+pub fn open_window<V: Render>(
+    cx: &mut TestAppContext,
+    w: f32,
+    h: f32,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> (AnyWindowHandle, Entity<V>) {
+    let mut view = None;
+    let window = cx.open_window(size(px(w), px(h)), |window, cx| {
+        let built = build(window, cx);
+        view = Some(built.clone());
+        gpui_kit::base::Root::new(built, window, cx)
+    });
+    (window.into(), view.expect("the window ran its builder"))
+}
+
 /// Opens a `w` x `h` window that shows the element built by `build` on every frame.
 pub fn open_probe(
     cx: &mut TestAppContext,
@@ -185,12 +205,9 @@ pub fn open_probe(
     h: f32,
     build: impl FnMut(&mut Window, &mut Context<Probe>) -> AnyElement + 'static,
 ) -> (AnyWindowHandle, Entity<Probe>) {
-    cx.update(|cx| {
-        gpui_kit::open_window(window_options(w, h), cx, |_, cx| {
-            cx.new(|_| Probe {
-                build: Box::new(build),
-            })
+    open_window(cx, w, h, |_, cx| {
+        cx.new(|_| Probe {
+            build: Box::new(build),
         })
-        .expect("open the test window")
     })
 }

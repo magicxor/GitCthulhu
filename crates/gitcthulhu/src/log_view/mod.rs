@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, DragMoveEvent, ElementId, FocusHandle, InteractiveElement as _,
     IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels,
-    Point, Render, ScrollDelta, ScrollStrategy, ScrollWheelEvent, StatefulInteractiveElement as _,
+    Point, Render, ScrollDelta, ScrollEvent, ScrollStrategy, StatefulInteractiveElement as _,
     Styled as _, Subscription, TestSupportExt as _, UniformListScrollHandle, Window, div, point,
     px, uniform_list,
 };
@@ -488,7 +488,7 @@ impl LogView {
         cx.notify();
     }
 
-    fn on_wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         // Horizontal wheel / Shift+wheel (Windows reports it as x) moves the graph, × 10 for line deltas (08 §2.6).
         let dx = match ev.delta {
             ScrollDelta::Lines(l) => px(l.x * m::HSCROLL_MULTIPLIER),
@@ -969,9 +969,7 @@ impl Render for LogView {
             .on_action(
                 cx.listener(|this, _: &SelectNextCommit, _, cx| this.move_selection(true, cx)),
             )
-            .on_scroll_wheel(
-                cx.listener(|this, ev: &ScrollWheelEvent, _, cx| this.on_wheel(ev, cx)),
-            )
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.on_wheel(ev, cx)))
             .child(div().track_focus(&self.focus).size_0())
             .children(list)
             .child(list_scrollbar(ids::LIST_SCROLLBAR, &self.scroll))

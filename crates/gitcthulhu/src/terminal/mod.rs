@@ -226,7 +226,7 @@ pub fn settings_available(_cx: &App) -> bool {
 pub fn register(cx: &mut App) {
     #[cfg(feature = "terminal")]
     {
-        cx.bind_keys(keys::bindings());
+        cx.bind_keys(keys::bindings(cx));
         #[cfg(feature = "qa")]
         qa::register(cx);
     }

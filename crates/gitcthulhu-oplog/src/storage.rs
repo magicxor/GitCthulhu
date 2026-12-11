@@ -75,7 +75,7 @@ pub(crate) fn read_head(
     else {
         return Ok(None);
     };
-    match reference.inner.target {
+    match reference.detach().target {
         Target::Object(id) => Ok(Some(id)),
         Target::Symbolic(target) => Err(OplogError::Other(anyhow::anyhow!(
             "oplog ref {ref_name} is symbolic (points to {target}); it must point to a commit"

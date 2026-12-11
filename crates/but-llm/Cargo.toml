@@ -12,7 +12,7 @@ description = "LLM client interface"
 but-secret.workspace = true
 async-openai.workspace = true
 serde.workspace = true
-futures = "0.3.31"
+futures = "0.3.34"
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "io-std", "time"] }
 thiserror.workspace = true

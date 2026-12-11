@@ -146,7 +146,7 @@ fn clipboard(cx: &mut TestAppContext) -> Option<String> {
     cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
-fn keystroke(text: &str) -> Keystroke {
+fn keystroke(text: &'static str) -> Keystroke {
     Keystroke::parse(text).expect("a valid keystroke")
 }
 
@@ -424,7 +424,7 @@ fn key_encoding_map() {
         "past F12 is unknown"
     );
 
-    let typed = |text: &str, key_char: &str| {
+    let typed = |text: &'static str, key_char: &str| {
         let mut stroke = keystroke(text);
         stroke.key_char = Some(key_char.to_owned());
         stroke
@@ -565,7 +565,9 @@ fn terminal_context_noaction_swallows_app_keys(cx: &mut TestAppContext) {
                         .key_context(TERMINAL_CONTEXT)
                         .track_focus(&focus)
                         .on_key_down(move |event, _, cx| {
-                            keys_seen.borrow_mut().push(event.keystroke.unparse());
+                            keys_seen
+                                .borrow_mut()
+                                .push(event.keystroke.unparse(cx.platform_info().os));
                             cx.stop_propagation();
                         }),
                 )
@@ -1363,19 +1365,22 @@ fn settings_page_shell_custom_and_font_size(cx: &mut TestAppContext) {
     );
 }
 
-#[test]
-fn bindings_neutralise_every_ancestor_key_but_the_toggle() {
-    let bound: Vec<String> = keys::bindings()
-        .iter()
-        .map(|binding| {
-            binding
-                .keystrokes()
-                .iter()
-                .map(|k| k.unparse())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect();
+#[gpui_kit::test]
+fn bindings_neutralise_every_ancestor_key_but_the_toggle(cx: &mut TestAppContext) {
+    let bound: Vec<String> = cx.update(|cx| {
+        let os = cx.platform_info().os;
+        keys::bindings(cx)
+            .iter()
+            .map(|binding| {
+                binding
+                    .keystrokes()
+                    .iter()
+                    .map(|k| k.unparse(os))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    });
     assert!(
         !bound.iter().any(|key| key == "ctrl-`"),
         "Ctrl+` keeps toggling the panel"

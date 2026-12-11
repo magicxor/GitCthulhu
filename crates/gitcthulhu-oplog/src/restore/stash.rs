@@ -65,7 +65,7 @@ pub(super) fn restore(
                 .try_find_reference(name.as_bstr())
                 .ok()
                 .flatten()
-                .map(|r| r.inner.target);
+                .map(|r| r.detach().target);
             if actual != current.map(RefValue::to_target) {
                 return Err(OplogError::ConcurrentModification);
             }
@@ -104,7 +104,7 @@ fn write_log(repo: &gix::Repository, log: Option<&[u8]>) -> Result<(), OplogErro
         &path,
         gix::lock::acquire::Fail::AfterDurationWithBackoff(LOCK_TIMEOUT),
         None,
-        0,
+        gix::fs::SharedPermissions::Umask,
     )
     .map_err(|err| {
         let mut lock = path.clone().into_os_string();

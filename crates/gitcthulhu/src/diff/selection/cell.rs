@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
-    LayoutId, Pixels, SharedString, StyledText, TextLayout, Window, fill, point, px, size,
+    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
+    SharedString, StyledText, TextLayout, Window, fill, point, px, size,
 };
 
 use super::geometry::CellRun;
@@ -35,14 +35,6 @@ impl SelectableCell {
             shared,
             color,
         }
-    }
-}
-
-impl IntoElement for SelectableCell {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

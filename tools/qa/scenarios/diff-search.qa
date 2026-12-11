@@ -1,0 +1,28 @@
+# Text search in the diff: Ctrl+F over the right (new) version in split mode, the current match, "Highlight all",
+# then unified mode (every shown line). Compare the bar with the log's search bar (08 §2.3).
+resize 1280x720
+set theme dark
+open repository rich
+wait idle
+select uncommitted row
+wait idle
+select file unstaged src/app.txt
+wait idle
+set diff split
+wait idle
+key ctrl-f
+type value
+wait idle
+key enter
+wait idle
+shot diff-search-01-split-current
+set diff highlight all on
+wait idle
+shot diff-search-02-split-highlight-all
+set diff unified
+wait idle
+shot diff-search-03-unified
+key escape
+wait idle
+shot diff-search-04-closed
+assert no error

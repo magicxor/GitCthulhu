@@ -157,17 +157,19 @@ fn number_cell(
         .into_any_element()
 }
 
-/// Combined highlights of a display line: intra-line change backgrounds and syntax foregrounds, split into
-/// non-overlapping runs by hand (combining overlapping layers picks a winner in hash order).
+/// Combined highlights of a display line: intra-line change backgrounds, search-match backgrounds (they cover the
+/// change background) and syntax foregrounds, split into non-overlapping runs by hand (combining overlapping layers
+/// picks a winner in hash order).
 pub(super) fn highlights(
     text: &str,
     inline: &[Range<u32>],
     syntax: &[(Range<u32>, SyntaxToken)],
+    search: &[(Range<u32>, Hsla)],
     change_bg: Option<Hsla>,
     tokens: &Tokens,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let inline = if change_bg.is_some() { inline } else { &[] };
-    if inline.is_empty() && syntax.is_empty() {
+    if inline.is_empty() && syntax.is_empty() && search.is_empty() {
         return Vec::new();
     }
     let floor = |mut at: usize| {
@@ -178,7 +180,11 @@ pub(super) fn highlights(
         at
     };
     let mut cuts: SmallVec<[usize; 16]> = SmallVec::new();
-    for r in inline.iter().chain(syntax.iter().map(|(r, _)| r)) {
+    for r in inline
+        .iter()
+        .chain(syntax.iter().map(|(r, _)| r))
+        .chain(search.iter().map(|(r, _)| r))
+    {
         cuts.push(floor(r.start as usize));
         cuts.push(floor(r.end as usize));
     }
@@ -191,7 +197,11 @@ pub(super) fn highlights(
             continue;
         }
         let covers = |r: &Range<u32>| r.start as usize <= a && b <= r.end as usize;
-        let background_color = change_bg.filter(|_| inline.iter().any(covers));
+        let background_color = search
+            .iter()
+            .find(|(r, _)| covers(r))
+            .map(|(_, color)| *color)
+            .or_else(|| change_bg.filter(|_| inline.iter().any(covers)));
         let color = syntax
             .iter()
             .find(|(r, _)| covers(r))
@@ -268,10 +278,12 @@ fn text_cell(
         LineKind::Context => None,
     };
     let syntax = doc.syntax.tokens();
+    let search = view.search.row_highlights(ix, side, &tokens);
     let runs = highlights(
         &text,
         doc.inline.get(li).map_or(&[][..], |s| &s[..]),
         syntax.get(li).map_or(&[][..], |s| &s[..]),
+        &search,
         change_bg,
         &tokens,
     );

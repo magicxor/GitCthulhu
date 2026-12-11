@@ -48,6 +48,8 @@ gpui_kit::actions!(
         ToggleTerminal,
         /// Escape on the processing overlay: cancel a cancellable operation.
         CancelOperation,
+        /// Open the search of the focused diff or log; without a focused one, of the shown diff, else the log.
+        Find,
     ]
 );
 
@@ -77,6 +79,7 @@ pub const ANCESTOR_KEYS: &[(&str, &str)] = &[
     ("secondary-shift-z", REPO_NOT_INPUT),
     ("ctrl-y", REPO_NOT_INPUT),
     ("ctrl-`", REPO_CONTEXT),
+    ("secondary-f", REPO_CONTEXT),
 ];
 
 /// Whether `keystroke` is bound on this platform (macOS switches tabs only with Ctrl+Tab / Ctrl+Shift+Tab, 07 §11).
@@ -108,6 +111,7 @@ pub fn bindings() -> Vec<KeyBinding> {
                 "secondary-z" => KeyBinding::new(key, Undo, context),
                 "secondary-shift-z" | "ctrl-y" => KeyBinding::new(key, Redo, context),
                 "ctrl-`" => KeyBinding::new(key, ToggleTerminal, context),
+                "secondary-f" => KeyBinding::new(key, Find, context),
                 other => unreachable!("ANCESTOR_KEYS entry {other} has no action"),
             }
         })

@@ -113,6 +113,17 @@ impl Tokens {
         self.primary_variant.alpha(0.2)
     }
 
+    /// Diff search matches other than the current one ("Highlight all"): `secondary` at 35 %, distinct from the
+    /// text selection (`primary` at 40 %).
+    pub fn search_match(&self) -> Hsla {
+        self.secondary.alpha(0.35)
+    }
+
+    /// The current diff search match: `secondary` at 75 %.
+    pub fn search_match_current(&self) -> Hsla {
+        self.secondary.alpha(0.75)
+    }
+
     /// Unfocused field border: `on_background_secondary` at 40 %.
     pub fn field_border(&self) -> Hsla {
         self.on_background_secondary.alpha(0.4)

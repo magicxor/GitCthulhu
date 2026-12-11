@@ -173,6 +173,18 @@ pub(super) fn render(view: &DiffView, cx: &mut Context<DiffView>) -> AnyElement 
             .on_click(move |window, cx| super::run_file(&ctx, stage, paths.clone(), window, cx))
     });
     let weak = cx.entity().downgrade();
+    let search = (loaded.doc.text().is_some()).then(|| {
+        let weak = weak.clone();
+        IconButton::new(ids::SEARCH_BUTTON, AppIcon::Search)
+            .icon_size(m::CLOSE_ICON)
+            .on_click(move |window, cx| {
+                weak.update(cx, |view, cx| {
+                    let side = view.active_side.unwrap_or(super::SelSide::New);
+                    view.open_search(side, window, cx);
+                })
+                .ok();
+            })
+    });
     let close = IconButton::new(ids::CLOSE, AppIcon::Close)
         .icon_size(m::CLOSE_ICON)
         .on_click(move |window, cx| super::close_and_refocus(&weak, window, cx));
@@ -230,6 +242,7 @@ pub(super) fn render(view: &DiffView, cx: &mut Context<DiffView>) -> AnyElement 
                 .flex_none()
                 .items_center()
                 .gap(dp(m::HEADER_GROUP_GAP))
+                .children(search)
                 .children(toggles)
                 .children(stage_button)
                 .child(close),

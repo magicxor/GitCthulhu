@@ -151,6 +151,15 @@ pub(super) fn register(cx: &mut App) {
     register_verb(
         cx,
         Verb::new(
+            "set diff highlight all",
+            "set diff highlight all on|off",
+            "Ticks or clears \"Highlight all\" of the selected repository's diff search",
+            set_diff_highlight_all,
+        ),
+    );
+    register_verb(
+        cx,
+        Verb::new(
             "set option",
             "set option <name> <value>",
             "Sets a display setting: changes_as_tree, show_diff_with_log, swap_status_panes, diff_full_file, date_relative (on|off), lines_height (spaced|compact)",
@@ -403,6 +412,26 @@ fn set_log_column(window: &mut Window, cx: &mut App, args: &Args) -> Result<Stri
     ctx.ui.update(cx, |ui, cx| ui.set_log_columns(columns, cx));
     ctx.with_tab(window, cx, |tab, _, cx| tab.save_log_columns(cx));
     Ok(format!("{name} {value}"))
+}
+
+fn set_diff_highlight_all(
+    window: &mut Window,
+    cx: &mut App,
+    args: &Args,
+) -> Result<String, String> {
+    let ctx = active_ctx(cx)?;
+    let value = args.text(0, "on or off")?.to_lowercase();
+    let on = match value.as_str() {
+        "on" => true,
+        "off" => false,
+        other => return Err(format!("'{other}' is not on or off")),
+    };
+    ctx.with_tab(window, cx, |tab, _, cx| {
+        tab.views()
+            .diff
+            .update(cx, |diff, cx| diff.set_highlight_all(on, cx))
+    });
+    Ok(value)
 }
 
 /// `1280x720` (also `1280 720`) in logical pixels.

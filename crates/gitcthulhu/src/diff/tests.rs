@@ -365,6 +365,11 @@ fn header_layout_and_toggles(cx: &mut TestAppContext) {
             (unified.left() - full.right() - px(16.)).abs() < px(0.5),
             "16 between the pairs"
         );
+        let search = bounds(window, ids::SEARCH_BUTTON);
+        assert!(
+            (hunks.left() - search.right() - px(16.)).abs() < px(0.5),
+            "the search button comes first, 16 before the toggles"
+        );
         let stage = bounds(window, ids::STAGE_FILE);
         assert!(
             (stage.left() - split.right() - px(16.)).abs() < px(0.5),

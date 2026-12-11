@@ -13,7 +13,7 @@ command line. GitCthulhu never passes `--no-verify` unless you choose "Retry wit
 
 - **Repositories**: several repositories in tabs (restored on the next start), a welcome page with recent
   repositories, open, clone (with progress and credential prompts) and "Start a local repository" (`git init`).
-- **Log**: commit graph with branch, tag and remote chips, search, uncommitted-changes row, commit details with the
+- **Log**: commit graph with branch, tag and remote chips, search (Ctrl+F), uncommitted-changes row, commit details with the
   changed files, and per-commit actions: checkout, create branch or tag, cherry-pick, revert, reset (soft, mixed,
   hard), interactive rebase from a commit.
 - **Side panel**: local branches (with the number of commits ahead of and behind their upstream), remotes and remote
@@ -24,7 +24,8 @@ command line. GitCthulhu never passes `--no-verify` unless you choose "Retry wit
   lines, discard, commit, amend, sign-off and author override, a commit message draft that survives restarts, and
   merge, cherry-pick, revert and rebase states with continue, skip and abort.
 - **Diff**: unified and split views with syntax highlighting, image, binary and submodule diffs, blame and file
-  history.
+  history. Text search (Ctrl+F) over the shown lines, in split mode over the old or new version (the panel last
+  clicked, the new one by default), with previous / next and "Highlight all".
 - **Remotes**: fetch, pull (merge or rebase), push, force push, push tags, remote management, and username/password
   dialogs that answer Git's askpass prompts. Proxy settings are passed to Git. All remotes are also fetched in the
   background (every minute by default, "Fetch automatically" in Settings; 0 turns it off): silently, without

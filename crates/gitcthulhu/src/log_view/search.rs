@@ -7,28 +7,23 @@
 //! never changes the selection. The bar registers `CloseableView::LogSearch`, so Escape closes it.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, ScrollStrategy, SharedString, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ScrollStrategy, SharedString, Subscription, Task, Window, div,
 };
 
 use super::{LogView, ids};
 use crate::backend::log::{MAX_MESSAGE_IDS, messages};
 use crate::backend::{CancelToken, ObjectId};
-use crate::icons::AppIcon;
-use crate::metrics::dp;
-use crate::metrics::log as m;
 use crate::tab::ReadSlot;
 use crate::tab::model::{ChunkedRows, LogCommit, LogRow};
 use crate::tab::ui::{CloseableView, LogSearchUi, RepoUiEvent};
-use crate::theme::{ActiveTokens as _, TextStyleExt as _};
-use crate::widgets::IconButton;
+use crate::widgets::{SearchBar, SearchBarIds};
 
 gpui_kit::actions!(gitcthulhu_log, [LogSearchNext, LogSearchPrev]);
 
@@ -37,6 +32,16 @@ pub const LOG_SEARCH_CONTEXT: &str = "LogSearch";
 
 /// The hint / floating label of the search field (08 §2.3).
 pub const SEARCH_LABEL: &str = "Search by message, author name or commit ID";
+
+/// The element ids of the log's search bar.
+const SEARCH_BAR_IDS: SearchBarIds = SearchBarIds {
+    bar: ids::SEARCH_BAR,
+    field: ids::SEARCH_FIELD,
+    counter: ids::SEARCH_COUNTER,
+    prev: ids::SEARCH_PREV,
+    next: ids::SEARCH_NEXT,
+    close: ids::SEARCH_CLOSE,
+};
 
 /// The pause after the last keystroke before the loaded rows are scanned: the scan runs on the UI thread and
 /// takes tens of milliseconds on a log of 100k rows, so it must not run per character.
@@ -402,14 +407,10 @@ impl LogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = *cx.tokens();
         let Some(input) = self.search.input.clone() else {
             return div().into_any_element();
         };
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let query = input.read(cx).value();
-        let floating = focused || !query.is_empty();
-        let (index, total) = self
+        let position = self
             .ctx
             .ui
             .read(cx)
@@ -418,122 +419,33 @@ impl LogView {
             .map_or((0, 0), |s| (s.index, s.matches.len()));
         let weak = cx.entity().downgrade();
         let (prev, next, close) = (weak.clone(), weak.clone(), weak);
-        let focus_input = input.clone();
-        let field = div()
-            .id(ids::SEARCH_FIELD)
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                focus_input.update(cx, |state, cx| state.focus(window, cx));
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top(dp(if floating {
-                        m::SEARCH_LABEL_TOP_FLOATING
-                    } else {
-                        m::SEARCH_LABEL_TOP
-                    }))
-                    .left(dp(m::SEARCH_FIELD_PAD_H))
-                    .when(floating, |label| label.text_tooltip())
-                    .when(!floating, |label| label.text_body1())
-                    .text_color(if focused {
-                        t.primary_variant
-                    } else {
-                        t.on_background_secondary
-                    })
-                    .whitespace_nowrap()
-                    .child(SEARCH_LABEL),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(dp(m::SEARCH_FIELD_PAD_H))
-                    .right(dp(m::SEARCH_FIELD_PAD_H))
-                    .top(dp(m::SEARCH_INPUT_TOP))
-                    .text_body1()
-                    .text_color(t.on_background)
-                    .child(
-                        Input::new(&input)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false),
-                    ),
-            )
-            .test_support();
-        div()
-            .id(ids::SEARCH_BAR)
-            .key_context(LOG_SEARCH_CONTEXT)
-            .flex_none()
-            .w_full()
-            .h(dp(m::SEARCH_BAR_H))
-            .flex()
-            .flex_row()
-            .items_center()
-            .bg(t.background)
-            // The whole bar is the filled text field (the arrows and close are its trailing icons), so the
-            // indicator line spans the full width (08 §2.3).
-            .rounded_t(dp(crate::metrics::RADIUS))
-            .border_b(dp(if focused {
-                m::SEARCH_INDICATOR_FOCUSED
-            } else {
-                m::SEARCH_INDICATOR
-            }))
-            .border_color(if focused {
-                t.primary_variant
-            } else {
-                t.on_background.alpha(0.42)
-            })
-            .on_action(cx.listener(|this, _: &LogSearchNext, _, cx| this.navigate(1, cx)))
-            .on_action(cx.listener(|this, _: &LogSearchPrev, _, cx| this.navigate(-1, cx)))
-            .child(field)
-            .child(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .when(!query.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .id(ids::SEARCH_COUNTER)
-                                .text_body1()
-                                .text_color(t.on_background_secondary)
-                                .whitespace_nowrap()
-                                .child(format!("{index}/{total}"))
-                                .test_support(),
-                        )
-                    })
-                    .child(
-                        IconButton::new(ids::SEARCH_PREV, AppIcon::ArrowUp)
-                            .icon_size(m::SEARCH_ICON)
-                            .on_click(move |_, cx| {
-                                prev.update(cx, |this, cx| this.navigate(-1, cx)).ok();
-                            }),
-                    )
-                    .child(
-                        IconButton::new(ids::SEARCH_NEXT, AppIcon::ExpandMore)
-                            .icon_size(m::SEARCH_ICON)
-                            .on_click(move |_, cx| {
-                                next.update(cx, |this, cx| this.navigate(1, cx)).ok();
-                            }),
-                    )
-                    .child(
-                        div().pr(dp(m::SEARCH_CLOSE_PAD_END)).child(
-                            IconButton::new(ids::SEARCH_CLOSE, AppIcon::Close)
-                                .icon_size(m::SEARCH_ICON)
-                                .on_click(move |window, cx| {
-                                    close
-                                        .update(cx, |this, cx| this.close_search(window, cx))
-                                        .ok();
-                                }),
-                        ),
-                    ),
-            )
-            .test_support()
-            .into_any_element()
+        let on_next = cx.listener(|this, _: &LogSearchNext, _, cx| this.navigate(1, cx));
+        let on_prev = cx.listener(|this, _: &LogSearchPrev, _, cx| this.navigate(-1, cx));
+        // Ctrl+F in the field (the list handles it while the list has the focus).
+        let on_find =
+            cx.listener(|this, _: &crate::actions::Find, window, cx| this.open_search(window, cx));
+        SearchBar::new(
+            SEARCH_BAR_IDS,
+            input,
+            SEARCH_LABEL,
+            position,
+            Rc::new(move |_, cx| {
+                prev.update(cx, |this, cx| this.navigate(-1, cx)).ok();
+            }),
+            Rc::new(move |_, cx| {
+                next.update(cx, |this, cx| this.navigate(1, cx)).ok();
+            }),
+            Rc::new(move |window, cx| {
+                close
+                    .update(cx, |this, cx| this.close_search(window, cx))
+                    .ok();
+            }),
+        )
+        .build(window, cx, |bar| {
+            bar.key_context(LOG_SEARCH_CONTEXT)
+                .on_action(on_next)
+                .on_action(on_prev)
+                .on_action(on_find)
+        })
     }
 }

@@ -95,6 +95,8 @@ pub enum CloseableView {
     UnstagedSearch,
     CommitChangesSearch,
     Diff,
+    /// The diff's search bar; the diff view closes it when the entry leaves the stack.
+    DiffSearch,
     Blame,
     FileHistory,
 }
@@ -505,6 +507,7 @@ impl RepoUi {
                 self.files = FileSelection::default();
                 cx.emit(RepoUiEvent::FilesChanged);
             }
+            CloseableView::DiffSearch => {}
             CloseableView::Blame => self.blame = None,
             CloseableView::FileHistory => self.history = None,
         }

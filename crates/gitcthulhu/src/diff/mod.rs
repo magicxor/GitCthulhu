@@ -13,10 +13,12 @@ use std::time::Duration;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, list, px,
+    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    list, px,
 };
 
+use crate::actions::Find;
 use crate::backend::{
     ByteSlice as _, DiffTarget, GitError, GitErrorKind, LineSelection, RefreshSet, RelaPath,
     SelectionRequest,
@@ -34,10 +36,12 @@ pub mod highlight;
 pub mod model;
 pub mod other;
 pub mod rows;
+pub mod search;
 pub mod selection;
 
 use model::{Anchor, Controls, DiffDoc, DiffMode};
-use selection::DiffSelection;
+use search::DiffSearch;
+use selection::{DiffSelection, SelSide};
 
 /// Element ids of the diff view. Row-level ids are tuples `(id, row index)`.
 pub mod ids {
@@ -115,6 +119,22 @@ pub mod ids {
     pub const IMAGE_NEW: &str = "diff-image-new";
     /// Submodule view.
     pub const SUBMODULE: &str = "diff-submodule";
+    /// The header's search button.
+    pub const SEARCH_BUTTON: &str = "diff-search-button";
+    /// The search bar.
+    pub const SEARCH_BAR: &str = "diff-search-bar";
+    /// The search bar's text field.
+    pub const SEARCH_FIELD: &str = "diff-search-field";
+    /// The search bar's "index/total" counter.
+    pub const SEARCH_COUNTER: &str = "diff-search-counter";
+    /// The search bar's previous-match arrow.
+    pub const SEARCH_PREV: &str = "diff-search-prev";
+    /// The search bar's next-match arrow.
+    pub const SEARCH_NEXT: &str = "diff-search-next";
+    /// The search bar's close button.
+    pub const SEARCH_CLOSE: &str = "diff-search-close";
+    /// The search bar's "Highlight all" checkbox.
+    pub const SEARCH_HIGHLIGHT_ALL: &str = "diff-search-highlight-all";
     /// "Open submodule".
     pub const OPEN_SUBMODULE: &str = "diff-open-submodule";
 }
@@ -216,6 +236,9 @@ pub struct DiffView {
     generation: u64,
     list: ListState,
     selection: DiffSelection,
+    search: DiffSearch,
+    /// Split mode: the panel (old or new side) pressed last; the search opens over it.
+    active_side: Option<SelSide>,
     seen: Seen,
     rem_size: Pixels,
     frame: Frame,
@@ -256,9 +279,17 @@ impl DiffView {
         if self.wanted.is_none() {
             return;
         }
+        let top: &[CloseableView] = if self.search.open {
+            // Focusing the search field must not put the diff above its search (Escape closes the search first).
+            &[CloseableView::Diff, CloseableView::DiffSearch]
+        } else {
+            &[CloseableView::Diff]
+        };
         self.ctx.ui.update(cx, |ui, cx| {
-            if ui.views.as_slice().last() != Some(&CloseableView::Diff) {
-                ui.push_view(CloseableView::Diff, cx);
+            if !ui.views.as_slice().ends_with(top) {
+                for view in top {
+                    ui.push_view(*view, cx);
+                }
             }
         });
     }
@@ -278,7 +309,17 @@ impl DiffView {
                     RepoUiEvent::FilesChanged
                     | RepoUiEvent::SelectionChanged
                     | RepoUiEvent::CenterChanged => this.sync_target(cx),
-                    RepoUiEvent::ViewStackChanged | RepoUiEvent::TogglesChanged => {}
+                    RepoUiEvent::ViewStackChanged => this.on_view_stack_changed(cx),
+                    RepoUiEvent::TogglesChanged => {}
+                },
+            ));
+        } else {
+            subscriptions.push(cx.subscribe(
+                &ctx.ui,
+                |this: &mut Self, _, ev: &RepoUiEvent, cx| {
+                    if *ev == RepoUiEvent::ViewStackChanged {
+                        this.on_view_stack_changed(cx);
+                    }
                 },
             ));
         }
@@ -325,6 +366,8 @@ impl DiffView {
             list: ListState::new(0, ListAlignment::Top, px(m::LIST_OVERDRAW))
                 .with_uniform_item_height(line_h),
             selection,
+            search: DiffSearch::default(),
+            active_side: None,
             seen: seen_settings(cx),
             rem_size,
             frame: Frame {
@@ -402,6 +445,14 @@ impl DiffView {
         }
         let wanted = self.wanted_from_selection(cx);
         self.apply_wanted(wanted, cx);
+        // Selecting another file puts the diff on top of the view stack: its open search stays above it.
+        if self.search.open {
+            self.ctx.ui.update(cx, |ui, cx| {
+                if ui.views.as_slice().last() == Some(&CloseableView::Diff) {
+                    ui.push_view(CloseableView::DiffSearch, cx);
+                }
+            });
+        }
     }
 
     fn apply_wanted(&mut self, wanted: Option<Wanted>, cx: &mut Context<Self>) {
@@ -410,7 +461,9 @@ impl DiffView {
         }
         self.wanted = wanted;
         self.error = None;
+        self.active_side = None;
         if self.wanted.is_none() {
+            self.hide_search(cx);
             self.load_slot.cancel();
             self.build_slot.cancel();
             self.syntax_slot.cancel();
@@ -564,6 +617,7 @@ impl DiffView {
                     anchor,
                     cx,
                 );
+                self.refresh_search(reset, cx);
                 self.start_full_highlight(cx);
                 self.ensure_mode(cx);
             }
@@ -606,6 +660,7 @@ impl DiffView {
             {
                 tracing::debug!("diff target vanished: {err}");
                 self.loaded = None;
+                self.hide_search(cx);
                 self.syntax_slot.cancel();
                 self.stale = false;
                 self.selection.clear(cx);
@@ -614,6 +669,7 @@ impl DiffView {
             _ => {
                 tracing::warn!("diff load failed: {err}");
                 self.loaded = None;
+                self.hide_search(cx);
                 self.syntax_slot.cancel();
                 self.stale = false;
                 self.selection.clear(cx);
@@ -689,6 +745,7 @@ impl DiffView {
                     anchor,
                     cx,
                 );
+                this.refresh_search(false, cx);
                 cx.notify();
             },
         );
@@ -838,6 +895,11 @@ impl Render for DiffView {
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::top))
             .on_action(cx.listener(Self::bottom))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.on_find(window, cx)))
+            // The capture phase sees presses on text cells too (they start a selection).
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev.position)),
+            )
             // Clicks on gutters and headers focus the diff too, so copy and select all reach it.
             .on_mouse_down(
                 MouseButton::Left,
@@ -855,7 +917,9 @@ impl Render for DiffView {
                 .when(error.is_none(), |r| r.child(header::progress_bar()))
                 .when_some(error, |r, error| r.child(other::error_view(error, cx)))
         } else if self.loaded.is_some() {
+            let search_bar = self.render_search_bar(window, cx);
             root.when(show_header, |r| r.child(header::render(self, cx)))
+                .children(search_bar)
                 .child(self.render_body(cx))
         } else {
             root
@@ -994,6 +1058,16 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("pagedown", DiffPageDown, ctx),
         KeyBinding::new("home", DiffTop, ctx),
         KeyBinding::new("end", DiffBottom, ctx),
+        KeyBinding::new(
+            "enter",
+            search::DiffSearchNext,
+            Some(search::DIFF_SEARCH_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-enter",
+            search::DiffSearchPrev,
+            Some(search::DIFF_SEARCH_CONTEXT),
+        ),
     ]);
 }
 

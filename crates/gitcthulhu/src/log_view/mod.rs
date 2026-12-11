@@ -941,6 +941,10 @@ impl Render for LogView {
             .min_h_0()
             .w_full()
             .key_context(LOG_LIST_CONTEXT)
+            // Ctrl+F while the log list has the focus (the search bar handles it while its field has).
+            .on_action(cx.listener(|this, _: &crate::actions::Find, window, cx| {
+                this.open_search(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &SelectPreviousCommit, _, cx| this.move_selection(false, cx)),
             )

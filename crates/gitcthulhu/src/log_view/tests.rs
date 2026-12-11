@@ -2512,3 +2512,57 @@ fn chip_caps_are_rounded_16(cx: &mut TestAppContext) {
         right
     ));
 }
+
+/// With the log list focused and a diff shown beside it, Ctrl+F searches the log, not the diff.
+#[gpui_kit::test]
+fn ctrl_f_in_the_focused_log_searches_the_log(cx: &mut TestAppContext) {
+    let fx = crate::test_support::Fixture::new();
+    fx.write("a.txt", "one\n");
+    fx.commit_all("init");
+    fx.write("a.txt", "two\n");
+    let (handle, _app, tab) = crate::test_support::mount_fixture(cx, &fx, DEFAULT_SIZE);
+    cx.update(|cx| crate::settings::update(cx, |s| s.show_diff_with_log = true));
+    cx.update(|cx| {
+        let ui = tab.read(cx).ctx().ui.clone();
+        ui.update(cx, |ui, cx| {
+            ui.click_file(
+                crate::tab::ui::FileList::Unstaged,
+                crate::backend::RelaPath::from("a.txt"),
+                gpui_kit::Modifiers::default(),
+                &[],
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    frame(cx, handle, |_, _| {});
+    let view = cx.update(|cx| tab.read(cx).views().diff.clone());
+    let ui = cx.update(|cx| tab.read(cx).ctx().ui.clone());
+    let log = cx.update(|cx| tab.read(cx).views().log.clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        let focus = log.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    frame(cx, handle, |window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-f"
+            } else {
+                "ctrl-f"
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| ui.read(cx).log_search.is_some()),
+        "the log search opened"
+    );
+    assert!(
+        !cx.update(|cx| view.read(cx).search().is_open()),
+        "the diff search stays closed"
+    );
+}

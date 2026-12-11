@@ -133,8 +133,10 @@ fn write_merged_worktree(
                 if !conflict.is_unresolved(unresolved) {
                     continue;
                 }
-                // The index of a merge has stages for files only, so a directory on one side
-                // shows in the changes that conflict.
+                // gix moves the file of such a conflict aside (`a~ours`) and records its stages
+                // there. The index edit of the checkout knows the paths it writes only, and
+                // would leave the entry of `a` as it was, so the conflict is refused. The
+                // stages are files, so the directory shows in the changes that conflict.
                 let is_tree = |change: &gix::diff::tree_with_rewrites::Change| {
                     change.entry_mode().is_tree() || change.source_entry_mode_and_id().0.is_tree()
                 };

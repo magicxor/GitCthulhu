@@ -286,6 +286,55 @@ UD x
     Ok(())
 }
 
+/// A file on one side and a directory of the same name on the other is refused even when conflicts
+/// are allowed. The merge moves the file aside and records its stages at the new name, which the
+/// index edit of the checkout doesn't follow: it would leave the entry of the old name behind.
+#[test]
+fn a_file_directory_conflict_is_refused_and_changes_nothing() -> anyhow::Result<()> {
+    // The worktree modified the file `a` where the target has a directory, and the other way around.
+    for (scenario, changed_in_worktree) in [
+        ("worktree-file-modified-the-target-makes-a-directory", "a"),
+        ("worktree-file-turned-directory-the-target-modifies", "a/b"),
+    ] {
+        let (repo, _tmp) = writable_scenario(scenario);
+        let changed_in_worktree = repo.workdir().expect("non-bare").join(changed_in_worktree);
+        let head = repo.head_id()?.detach();
+        let index = visualize_index(&*repo.open_index()?);
+        let status = git_status(&repo)?;
+        let content = std::fs::read(&changed_in_worktree)?;
+
+        let target = repo.rev_parse_single("b")?.detach();
+        let err = safe_checkout_from_head(
+            target,
+            &repo,
+            checkout::Options {
+                allow_uncommitted_changes_to_conflict_with_new_head: true,
+                ..Default::default()
+            },
+        )
+        .expect_err("a file and a directory can't both be at `a`");
+
+        assert_eq!(
+            err.to_string(),
+            "Cannot checkout file-directory conflict: a",
+            "{scenario}: the refusal names the path"
+        );
+        assert_eq!(repo.head_id()?, head, "{scenario}: HEAD stays");
+        assert_eq!(
+            visualize_index(&*repo.open_index()?),
+            index,
+            "{scenario}: the index stays"
+        );
+        assert_eq!(git_status(&repo)?, status, "{scenario}: the status stays");
+        assert_eq!(
+            std::fs::read(&changed_in_worktree)?,
+            content,
+            "{scenario}: what the user changed stays"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn deleting_below_a_directory_the_worktree_turned_into_a_file_leaves_no_index_entry()
 -> anyhow::Result<()> {

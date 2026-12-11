@@ -889,6 +889,7 @@ impl Focusable for DiffView {
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compute_frame(window, cx);
+        self.settle_reveal(window);
         let tokens = *cx.tokens();
         let show_header = self.source == Source::Selection;
         let root = div()

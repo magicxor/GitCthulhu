@@ -12,7 +12,8 @@
 //! The panel floats over the top right corner of the pane it searches, like an editor's find widget. It is an
 //! occluding popup: presses on it reach neither the rows behind it nor the diff's root, which would take the
 //! keyboard from the field. While it is open the first row keeps free space above it, so a match at the top of the
-//! file is not left behind the panel, and navigation never scrolls a match under it. Navigation wraps around; the
+//! file is not left behind the panel, and navigation never scrolls a match under it: rows wrap, so after scrolling
+//! by rows the view checks where the match was painted and scrolls by the rest. Navigation wraps around; the
 //! panel registers an Escape entry (`CloseableView::DiffSearch`; `HistoryDiffSearch` for the file history's diff),
 //! so Escape closes it.
 
@@ -30,7 +31,7 @@ use gpui_kit::{
 use smallvec::SmallVec;
 
 use super::model::{DiffDoc, DiffMode, DiffRow};
-use super::selection::SelSide;
+use super::selection::{SelKey, SelSide};
 use super::{DiffView, Source, ids};
 use crate::backend::CancelToken;
 use crate::icons::{AppIcon, icon};
@@ -65,6 +66,19 @@ pub const MAX_MATCHES: usize = 100_000;
 
 /// Rows a scan walks between two looks at its cancel token.
 const CANCEL_CHECK_ROWS: usize = 4096;
+
+/// Frames in which a reveal looks at where the current match was painted and scrolls by the rest (see
+/// [`DiffView::settle_reveal`]): it needs two when the match's row was not painted, and a third to see that it is
+/// in view; the limit only ends a reveal that cannot settle (a list lower than the panel and a line).
+const REVEAL_FRAMES: u8 = 6;
+
+/// The current match is being brought into view.
+struct Reveal {
+    /// The list was scrolled since its last frame: where the match is now is only known after the next one.
+    scrolled: bool,
+    /// Frames left to settle.
+    frames: u8,
+}
 
 /// One match: a byte range in the display text of a line, on a row of the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +125,8 @@ pub struct DiffSearch {
     jump_pending: bool,
     /// Previous / next steps asked for while the scan runs; they are taken when its matches arrive.
     steps_pending: isize,
+    /// Navigation scrolled to the current match and the view still checks that it came into view.
+    reveal: Option<Reveal>,
     /// Counts the typed queries: a pending scan applies only while it is still the latest one.
     generation: u64,
     _input: Option<Subscription>,
@@ -131,6 +147,7 @@ impl Default for DiffSearch {
             scan: ReadSlot::default(),
             jump_pending: false,
             steps_pending: 0,
+            reveal: None,
             generation: 0,
             _input: None,
         }
@@ -502,6 +519,7 @@ impl DiffView {
         self.search.scan.cancel();
         self.search.jump_pending = false;
         self.search.steps_pending = 0;
+        self.search.reveal = None;
         self.search.matches = Vec::new();
         self.search.capped = false;
         self.search.index = 0;
@@ -655,16 +673,17 @@ impl DiffView {
         cx.notify();
     }
 
+    /// The current match.
+    fn current_match(&self) -> Option<&SearchMatch> {
+        self.search.matches.get(self.search.index.checked_sub(1)?)
+    }
+
     /// Scrolls the current match's row into view, with a few rows above it, unless it is fully visible below the
-    /// search panel already.
+    /// search panel already. The rows above are a guess at the row's place (their heights are not known before
+    /// they are laid out), so [`Self::settle_reveal`] follows up on the next frames.
     fn scroll_to_match(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self
-            .search
-            .index
-            .checked_sub(1)
-            .and_then(|i| self.search.matches.get(i))
-            .map(|m| m.row)
-        else {
+        let Some(row) = self.current_match().map(|m| m.row) else {
+            self.search.reveal = None;
             return;
         };
         let viewport = self.list.viewport_bounds();
@@ -679,7 +698,67 @@ impl DiffView {
                 offset_in_item: px(0.),
             });
         }
+        self.search.reveal = Some(Reveal {
+            scrolled: true,
+            frames: REVEAL_FRAMES,
+        });
         cx.notify();
+    }
+
+    /// Brings the current match itself into view, below the search panel. Rows wrap: the rows that
+    /// [`Self::scroll_to_match`] left above the match can be higher than the viewport, and the match can sit deep
+    /// in a row that is higher than the viewport. So, once the list is laid out where navigation scrolled it, this
+    /// looks at where the match was painted and scrolls by the rest, on every frame until the match is in view.
+    /// Called while rendering, before the list of the frame is built.
+    pub(super) fn settle_reveal(&mut self, window: &mut Window) {
+        let Some(reveal) = self.search.reveal.as_mut() else {
+            return;
+        };
+        if reveal.scrolled {
+            // This frame lays the list out at its new position.
+            reveal.scrolled = false;
+            window.request_animation_frame();
+            return;
+        }
+        let frames_left = reveal.frames.saturating_sub(1);
+        let Some(current) = self.current_match().cloned().filter(|_| frames_left > 0) else {
+            self.search.reveal = None;
+            return;
+        };
+        let key = SelKey {
+            line: current.line,
+            side: self.search.side,
+        };
+        let viewport = self.list.viewport_bounds();
+        let (clear_top, clear_bottom) =
+            (viewport.top() + self.frame.search_inset, viewport.bottom());
+        match self
+            .selection
+            .painted_position(key, current.range.start as usize)
+        {
+            // Its row was not painted: it is outside the viewport. At the top of the list it will be.
+            None => self.list.scroll_to(ListOffset {
+                item_ix: current.row,
+                offset_in_item: px(0.),
+            }),
+            Some((position, line)) => {
+                let (top, bottom) = (position.y, position.y + line);
+                if top >= clear_top && bottom <= clear_bottom {
+                    self.search.reveal = None;
+                    return;
+                }
+                // Up to just below the panel, or down to the end of the list, with a line to spare.
+                self.list.scroll_by(if top < clear_top {
+                    top - clear_top - line
+                } else {
+                    bottom - clear_bottom + line
+                });
+            }
+        }
+        self.search.reveal = Some(Reveal {
+            scrolled: true,
+            frames: frames_left,
+        });
     }
 
     /// Records the pane a press at `position` (window coordinates) lands on: in split mode, the half of the list

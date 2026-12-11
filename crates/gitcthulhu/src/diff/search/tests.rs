@@ -13,7 +13,7 @@ use super::{MAX_MATCHES, Needle, SearchMatch, find_matches, side_for, step_wrapp
 use crate::backend::{CancelToken, DiffTarget, RelaPath};
 use crate::diff::model::{DiffMode, build_doc};
 use crate::diff::rows::highlights;
-use crate::diff::selection::SelSide;
+use crate::diff::selection::{SelKey, SelSide};
 use crate::diff::{DiffView, ids};
 use crate::settings::{self, DiffViewMode};
 use crate::tab::RepoTab;
@@ -761,6 +761,80 @@ fn matches_are_never_left_behind_the_panel(cx: &mut TestAppContext) {
         near(rect(cx, handle, (ids::HUNK, 0usize)).top(), first_row_top),
         "the first row is back at the top of the list"
     );
+}
+
+/// Rows wrap, so the rows above a match can be higher than the viewport, and a match can sit deep in a row that is
+/// higher than the viewport. Navigation brings the match itself into view, below the panel.
+#[gpui_kit::test]
+fn a_match_among_long_wrapped_lines_is_brought_into_view(cx: &mut TestAppContext) {
+    // 60 lines of 1,440 letters: each wraps into more than a dozen lines of the pane.
+    let long = "lorem ipsum dolor ".repeat(80);
+    let committed: String = (0..60).map(|_| format!("{long}\n")).collect();
+    let changed: String = (0..60)
+        .map(|i| match i {
+            // At the very end of a long line, and at the very start of one.
+            39 => format!("{}needle\n", "lorem ipsum dolor ".repeat(79)),
+            49 => format!("needle {long}\n"),
+            _ => format!("{long}\n"),
+        })
+        .collect();
+    let fx = Fixture::new();
+    fx.write("prose.txt", &committed);
+    fx.commit_all("init");
+    fx.write("prose.txt", &changed);
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    cx.update(|cx| settings::update(cx, |s| s.diff_full_file = true));
+    select(cx, &tab, "prose.txt");
+    draw(cx, handle);
+    let view = diff_view(&tab, cx);
+    focus_frame(cx, handle, &tab);
+    press(cx, handle, FIND);
+    let row_height = rect(cx, handle, (ids::LINE, 1usize)).size.height;
+    let list = rect(cx, handle, ids::LIST);
+    assert!(
+        row_height * 4. > list.size.height,
+        "four rows ({row_height:?} each) are higher than the list ({list:?})"
+    );
+    // Where the current match was painted: the top and the bottom of its line.
+    let painted = |cx: &mut TestAppContext| {
+        // The view needs a few frames to see where the rows it scrolled to really are.
+        for _ in 0..4 {
+            draw(cx, handle);
+        }
+        cx.update(|cx| {
+            let view = view.read(cx);
+            let search = view.search();
+            let current = &search.matches()[search.index() - 1];
+            let key = SelKey {
+                line: current.line,
+                side: search.side(),
+            };
+            view.selection()
+                .painted_position(key, current.range.start as usize)
+                .map(|(position, line)| (position.y, position.y + line))
+        })
+    };
+    let assert_in_view = |cx: &mut TestAppContext, what: &str| {
+        let position = painted(cx);
+        let (panel, list) = (
+            rect(cx, handle, ids::SEARCH_PANEL),
+            rect(cx, handle, ids::LIST),
+        );
+        assert!(
+            position.is_some_and(|(top, bottom)| top >= panel.bottom() && bottom <= list.bottom()),
+            "{what}: painted at {position:?}, below the panel {panel:?} and inside the list {list:?}"
+        );
+    };
+
+    type_text(cx, handle, "needle");
+    assert_eq!(state(&view, cx), (true, SelSide::Unified, 1, 2));
+    assert_in_view(cx, "a match at the end of a line higher than a dozen lines");
+    press(cx, handle, "enter");
+    assert_eq!(state(&view, cx).2, 2);
+    assert_in_view(cx, "a match below rows that are higher than the list");
+    press(cx, handle, "enter");
+    assert_eq!(state(&view, cx).2, 1, "wrapped around");
+    assert_in_view(cx, "back up to the first match");
 }
 
 /// A query without matches: nothing is current and the arrows do nothing.

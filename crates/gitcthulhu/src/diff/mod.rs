@@ -348,6 +348,7 @@ impl DiffView {
         );
         subscriptions
             .push(cx.observe_global::<SettingsGlobal>(|this: &mut Self, cx| this.on_settings(cx)));
+        subscriptions.push(cx.on_release(Self::on_release));
         let rem_size = px(metrics::BASE_REM);
         let line_h = rem_size * (m::LINE_H / metrics::BASE_REM);
         let selection = DiffSelection::new(cx);

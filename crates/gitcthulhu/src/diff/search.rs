@@ -10,7 +10,8 @@
 //! occluding popup: presses on it reach neither the rows behind it nor the diff's root, which would take the
 //! keyboard from the field. While it is open the first row keeps free space above it, so a match at the top of the
 //! file is not left behind the panel, and navigation never scrolls a match under it. Navigation wraps around; the
-//! panel registers `CloseableView::DiffSearch`, so Escape closes it.
+//! panel registers an Escape entry (`CloseableView::DiffSearch`; `HistoryDiffSearch` for the file history's diff),
+//! so Escape closes it.
 
 use std::ops::Range;
 
@@ -27,7 +28,7 @@ use smallvec::SmallVec;
 
 use super::model::{DiffDoc, DiffMode, DiffRow};
 use super::selection::SelSide;
-use super::{DiffView, ids};
+use super::{DiffView, Source, ids};
 use crate::icons::{AppIcon, icon};
 use crate::metrics::{self, diff as m, dp};
 use crate::tab::ui::{CloseableView, RepoUiEvent};
@@ -322,7 +323,7 @@ impl DiffView {
     }
 
     /// Opens the search panel over column `side` (normalized to the document's mode): restores the last text,
-    /// focuses the field with its text selected and registers `CloseableView::DiffSearch`. Does nothing unless a
+    /// focuses the field with its text selected and registers the search's Escape entry. Does nothing unless a
     /// text diff is shown.
     pub fn open_search(&mut self, side: SelSide, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mode) = self.searchable_doc().map(|doc| doc.mode) else {
@@ -344,9 +345,8 @@ impl DiffView {
         });
         if !was_open {
             self.shift_for_first_row_space(true);
-            self.ctx
-                .ui
-                .update(cx, |ui, cx| ui.push_view(CloseableView::DiffSearch, cx));
+            let entry = self.search_entry();
+            self.ctx.ui.update(cx, |ui, cx| ui.push_view(entry, cx));
         }
         if !was_open || side_changed {
             self.search.debounce = None;
@@ -399,26 +399,41 @@ impl DiffView {
             return;
         }
         self.search_closed();
+        self.remove_search_entry(cx);
+        cx.notify();
+    }
+
+    /// The Escape entry of this view's search. The file history's diff has its own, so closing one diff's search
+    /// leaves the other diff's entry, and with it that search, alone.
+    fn search_entry(&self) -> CloseableView {
+        match self.source {
+            Source::Selection => CloseableView::DiffSearch,
+            Source::Fixed => CloseableView::HistoryDiffSearch,
+        }
+    }
+
+    fn remove_search_entry(&self, cx: &mut App) {
+        let entry = self.search_entry();
         self.ctx.ui.update(cx, |ui, cx| {
-            if ui.views.contains(CloseableView::DiffSearch) {
-                ui.views.remove(CloseableView::DiffSearch);
+            if ui.views.contains(entry) {
+                ui.views.remove(entry);
                 cx.emit(RepoUiEvent::ViewStackChanged);
                 cx.notify();
             }
         });
-        cx.notify();
+    }
+
+    /// The view is dropped (the file history closed by its own button, or reopened for another file): its open
+    /// search takes its Escape entry along, or Escape would close a search that is not there.
+    pub(super) fn on_release(&mut self, cx: &mut App) {
+        if self.search.open {
+            self.remove_search_entry(cx);
+        }
     }
 
     /// The view stack changed: Escape may have closed the search.
     pub(super) fn on_view_stack_changed(&mut self, cx: &mut Context<Self>) {
-        if self.search.open
-            && !self
-                .ctx
-                .ui
-                .read(cx)
-                .views
-                .contains(CloseableView::DiffSearch)
-        {
+        if self.search.open && !self.ctx.ui.read(cx).views.contains(self.search_entry()) {
             self.search_closed();
             cx.notify();
         }

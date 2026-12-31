@@ -6,20 +6,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
     uniform_list,
 };
 
 use super::rows::blame_revision;
 use super::{
-    AVATAR_SIZE, COMMIT_CHANGES_CONTEXT, CommitChangesView, FOOTER_H, LIST_PAD_BOTTOM, Loaded,
-    MESSAGE_H, SelectNextFile, SelectPreviousFile, ids,
+    AVATAR_SIZE, COMMIT_CHANGES_CONTEXT, CommitChangesView, FOOTER_H, Loaded, SelectNextFile,
+    SelectPreviousFile, ids,
 };
 use crate::backend::{ByteSlice as _, GitTime};
 use crate::icons::AppIcon;
 use crate::menus::{self, MenuKind, MenuTarget};
 use crate::metrics::{self, dp};
+use crate::settings::state;
 use crate::tab::ui::FileList;
 use crate::theme::{ActiveTokens as _, TextStyleExt as _, Tokens};
 use crate::widgets::avatar::Avatar;
@@ -27,7 +28,7 @@ use crate::widgets::date::{DateFormat, format_date, local_offset_minutes};
 use crate::widgets::file_row::{DirectoryRow, FileRow};
 use crate::widgets::file_tree::TreeRow;
 use crate::widgets::scroll::list_scrollbar;
-use crate::widgets::{HeaderBar34, IconButton, LinearProgress, TooltipText, observed};
+use crate::widgets::{HeaderBar34, IconButton, LinearProgress, TooltipText, VResizer, observed};
 
 /// Id of the list element (scroll state) and of its scrollbar.
 const LIST_ELEMENT: &str = "commit-changes-rows";
@@ -38,6 +39,16 @@ const AUTHOR: &str = "commit-changes-author";
 const DATE: &str = "commit-changes-date";
 
 impl CommitChangesView {
+    /// The least height of the files column in dp: its header, the open filter field and one file row.
+    pub(super) fn files_min_height(&self, cx: &App) -> f32 {
+        let search = if self.search.is_some() {
+            metrics::SEARCH_STRIP_H
+        } else {
+            0.
+        };
+        metrics::HEADER_BAR_H + search + metrics::line_heights(cx).file_row
+    }
+
     pub(super) fn render_view(
         &mut self,
         window: &mut Window,
@@ -45,14 +56,71 @@ impl CommitChangesView {
     ) -> impl IntoElement {
         self.ensure_rows(cx);
         let tokens = *cx.tokens();
+        let max = self.max_message_height(window, cx);
+        let height = self
+            .message_height(cx)
+            .min(max)
+            .max(metrics::COMMIT_MESSAGE_MIN_H);
         observed(ids::COMMIT_CHANGES)
+            .relative()
             .size_full()
             .pr(dp(metrics::PANE_EDGE_PAD))
             .pb(dp(metrics::PANE_EDGE_PAD))
             .flex()
             .flex_col()
+            .child(self.pane_tracker(cx))
             .child(self.files_column(&tokens, window, cx))
-            .child(self.message_and_footer(&tokens, cx))
+            .child(self.message_resizer(height, max, cx))
+            .child(self.message_and_footer(height, &tokens, cx))
+    }
+
+    /// An invisible element that records the pane's height and repaints the view when it changes: the largest height
+    /// of the message box depends on it.
+    fn pane_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cell = self.pane_h.clone();
+        let view = cx.entity().downgrade();
+        gpui_kit::canvas(
+            move |bounds, window, cx| {
+                if cell.replace(bounds.size.height) != bounds.size.height {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The gutter between the files column and the message box.
+    fn message_resizer(&self, height: f32, max: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let commit = view.clone();
+        VResizer::new(
+            ids::MESSAGE_RESIZER,
+            height,
+            metrics::COMMIT_MESSAGE_MIN_H,
+            max,
+        )
+        .on_change(move |height, _, cx| {
+            view.update(cx, |view, cx| {
+                view.drag_height = Some(height);
+                cx.notify();
+            })
+            .ok();
+        })
+        .on_commit(move |height, _, cx| {
+            state::update(cx, |state| state.commit_message_height = height);
+            commit
+                .update(cx, |view, cx| {
+                    view.drag_height = None;
+                    cx.notify();
+                })
+                .ok();
+        })
     }
 
     fn files_column(
@@ -99,8 +167,6 @@ impl CommitChangesView {
             )
             .child(IconButton::new(ids::TOGGLE_SEARCH, AppIcon::Search).on_click(toggle_search));
 
-        // 08 §5.1: the 4 dp bottom padding lies outside the background, so the gap above the message box shows the
-        // pane's `surface` colour (the files column and the message box would otherwise merge).
         let column = observed(ids::FILES)
             .flex_1()
             .min_h_0()
@@ -121,11 +187,10 @@ impl CommitChangesView {
             .child(self.list(tokens, cx));
         div()
             .flex_1()
-            .min_h_0()
+            .min_h(dp(self.files_min_height(cx)))
             .w_full()
             .flex()
             .flex_col()
-            .pb(dp(LIST_PAD_BOTTOM))
             .key_context(COMMIT_CHANGES_CONTEXT)
             .on_action(cx.listener(|v, _: &SelectPreviousFile, _, cx| v.move_selection(false, cx)))
             .on_action(cx.listener(|v, _: &SelectNextFile, _, cx| v.move_selection(true, cx)))
@@ -255,12 +320,19 @@ impl CommitChangesView {
             .into_any_element()
     }
 
-    /// The 120 dp message box and the 72 dp author footer (08 §5.1).
-    fn message_and_footer(&self, tokens: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The message box and the 72 dp author footer (08 §5.1). In a pane that became too low for `height` since the last
+    /// frame the message box gives way, never the footer.
+    fn message_and_footer(
+        &self,
+        height: f32,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let message = observed(ids::MESSAGE)
-            .h(dp(MESSAGE_H))
+            .h(dp(height))
             .w_full()
-            .flex_none()
+            .flex_shrink(1.)
+            .min_h_0()
             .overflow_hidden()
             .child(
                 div()
@@ -290,7 +362,8 @@ impl CommitChangesView {
                     .map(|loaded| self.footer_content(loaded, tokens, cx)),
             );
         div()
-            .flex_none()
+            .flex_shrink(1.)
+            .min_h_0()
             .w_full()
             .rounded(dp(metrics::RADIUS))
             .overflow_hidden()

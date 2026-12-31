@@ -193,6 +193,8 @@ Invoke-WithEnvironment -Variables $environment -Script {
     New-Commit $rich 'Fix a typo in the README' 1
     Write-Text $rich 'docs/legacy.md' @('# Legacy', '', 'This page is obsolete and will be removed.')
     New-Commit $rich 'Mark the legacy page' 2
+    # A second branch with the prefix `fix/`: the side panel groups the two in a folder.
+    Invoke-Git $rich @('branch', 'fix/wording') | Out-Null
 
     Invoke-Git $rich @('checkout', '-q', 'main') | Out-Null
     Invoke-Git $rich @('checkout', '-q', '-b', 'feature/login') | Out-Null
@@ -231,7 +233,7 @@ Invoke-WithEnvironment -Variables $environment -Script {
 
     # The remote: push everything, let a second clone move main ahead of us, then be ahead ourselves.
     Invoke-Git $rich @('remote', 'add', 'origin', $remote) | Out-Null
-    Invoke-Git $rich @('push', '-q', '-u', 'origin', 'main', 'feature/login', 'fix/typo') | Out-Null
+    Invoke-Git $rich @('push', '-q', '-u', 'origin', 'main', 'feature/login', 'fix/typo', 'fix/wording') | Out-Null
     Invoke-Git $rich @('push', '-q', 'origin', '--tags') | Out-Null
     $other = Join-Path $Dest 'other-clone'
     Invoke-Git $repos @('clone', '-q', $remote, $other) | Out-Null

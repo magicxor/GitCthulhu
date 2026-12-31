@@ -1,11 +1,12 @@
 //! `RepoUi`: the view state of a tab — selection, file selection, closeable-view stack, toggles — and the rules
 //! that decide what the centre and right panes show (spec 21 §2.3, Gitnuro 08 §1, §4.5).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter, Modifiers, SharedString};
 use indexmap::IndexSet;
+use serde::{Deserialize, Serialize};
 
 use crate::backend::{
     Against, BlameRev, CommitFile, DiffTarget, FullName, ObjectId, RebasePlan, RelaPath, Status,
@@ -154,7 +155,8 @@ pub struct LogSearchUi {
 }
 
 /// Which side-panel sections are expanded.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SideExpansion {
     pub local: bool,
     pub remotes: bool,
@@ -192,8 +194,13 @@ pub struct RepoUi {
     pub rebase_plan: Option<RebasePlan>,
     pub log_search: Option<LogSearchUi>,
     pub side_filter: SharedString,
+    /// The open sections of the side panel. Loaded, like the collapsed remotes and folders, from the repository's
+    /// preferences when the tab opens; the tab stores them back (`RepoTab::save_side_panel`).
     pub side_expanded: SideExpansion,
-    pub remotes_collapsed: HashSet<String>,
+    /// Names of the remotes whose branch lists are collapsed.
+    pub remotes_collapsed: BTreeSet<String>,
+    /// Keys of the collapsed branch folders (`side_panel::model::folder_key`).
+    pub folders_collapsed: BTreeSet<String>,
     pub staged_filter: Option<SharedString>,
     pub unstaged_filter: Option<SharedString>,
     pub commit_files_filter: Option<SharedString>,
@@ -262,7 +269,8 @@ impl RepoUi {
             log_search: None,
             side_filter: SharedString::default(),
             side_expanded: SideExpansion::default(),
-            remotes_collapsed: HashSet::new(),
+            remotes_collapsed: BTreeSet::new(),
+            folders_collapsed: BTreeSet::new(),
             staged_filter: None,
             unstaged_filter: None,
             commit_files_filter: None,

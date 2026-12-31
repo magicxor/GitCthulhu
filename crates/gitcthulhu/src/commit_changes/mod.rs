@@ -1,6 +1,7 @@
 //! The commit changes view (owned by G6 after G0b; 08 §5, 09 §4.8): the right pane while a commit, branch, tag or
 //! stash is selected. A "Files changed" list (list or tree mode, optional path filter) sits above the full commit
-//! message and the author footer.
+//! message and the author footer. A gutter above the message resizes it; the height is persisted in
+//! `UiState::commit_message_height` when a drag ends.
 //!
 //! Loading: the details of the selected commit are read in the background (`backend::details::commit_details`).
 //! The previous commit's content stays visible while the next one loads (anti-flicker); a progress bar appears
@@ -10,18 +11,21 @@
 //! last one). The loaded files are also published in `RepoUi::commit_files`, which is
 //! where `RepoUi::diff_target` takes renames and the untracked files of a stash from.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, IntoElement, KeyBinding,
-    Modifiers, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, Window,
+    Modifiers, Pixels, Render, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::backend::{CommitDetails, GitError, GitTime, ObjectId, details};
+use crate::metrics;
 use crate::notifications::ToastKind;
+use crate::settings::state::UiStateGlobal;
 use crate::tab::ui::{CloseableView, FileList};
 use crate::tab::{ReadSlot, RepoUiEvent, TabCtx};
 use crate::widgets::field::{SearchEvent, SearchField};
@@ -68,7 +72,9 @@ pub mod ids {
     pub const ROW: &str = "commit-changes-row";
     /// Directory row `(DIR_ROW, row index)` (tree mode).
     pub const DIR_ROW: &str = "commit-changes-dir-row";
-    /// The commit message box (fixed height).
+    /// The gutter above the commit message box that resizes it.
+    pub const MESSAGE_RESIZER: &str = "commit-changes-message-resizer";
+    /// The commit message box.
     pub const MESSAGE: &str = "commit-changes-message";
     /// The author footer.
     pub const FOOTER: &str = "commit-changes-footer";
@@ -82,14 +88,10 @@ pub mod ids {
     pub const ERROR: &str = "commit-changes-error";
 }
 
-/// Height of the commit message box (08 §5.1).
-pub(crate) const MESSAGE_H: f32 = 120.;
 /// Height of the author footer (08 §5.1).
 pub(crate) const FOOTER_H: f32 = 72.;
 /// Size of the author avatar (08 §5.1).
 pub(crate) const AVATAR_SIZE: f32 = 40.;
-/// Bottom padding of the files column (08 §5.1).
-pub(crate) const LIST_PAD_BOTTOM: f32 = 4.;
 /// How long a load may take before the progress bar shows (08 §5.2).
 pub const PROGRESS_DELAY: Duration = Duration::from_millis(150);
 /// How long "Copied!" stays after copying the hash (08 §5.1).
@@ -156,6 +158,10 @@ pub struct CommitChangesView {
     /// Keyboard focus of the list (taken by a click on a row); a zero-size target, so it is not an ancestor of the
     /// filter field.
     focus: FocusHandle,
+    /// Height of the message box in dp while its gutter is dragged (otherwise the `UiState` height applies).
+    drag_height: Option<f32>,
+    /// The height of the pane in the last frame: it limits the height of the message box.
+    pane_h: Rc<Cell<Pixels>>,
     copied: bool,
     copied_task: Option<Task<()>>,
     /// Tests: holds a finished load back (virtual time) so the loading states can be observed.
@@ -191,6 +197,8 @@ impl CommitChangesView {
             rows_dirty: false,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            drag_height: None,
+            pane_h: Rc::new(Cell::new(gpui_kit::px(0.))),
             copied: false,
             copied_task: None,
             #[cfg(test)]
@@ -514,6 +522,35 @@ impl CommitChangesView {
         });
         self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         cx.notify();
+    }
+
+    // -- message ---------------------------------------------------------------------------------------------
+
+    /// The height of the message box in dp before it is limited to the pane: the live drag, else the persisted
+    /// height.
+    fn message_height(&self, cx: &App) -> f32 {
+        self.drag_height.unwrap_or_else(|| {
+            cx.try_global::<UiStateGlobal>()
+                .map_or(metrics::COMMIT_MESSAGE_H, |state| {
+                    state.0.commit_message_height
+                })
+        })
+    }
+
+    /// The largest height of the message box in dp: the header of the files, the open filter field and one file row
+    /// stay visible.
+    fn max_message_height(&self, window: &Window, cx: &App) -> f32 {
+        let pane = self.pane_h.get().as_f32();
+        if pane == 0. {
+            // Not laid out yet: the layout limits the first frame.
+            return f32::MAX;
+        }
+        let scale = window.rem_size().as_f32() / metrics::BASE_REM;
+        pane / scale
+            - metrics::PANE_EDGE_PAD
+            - FOOTER_H
+            - metrics::SPLIT_GUTTER
+            - self.files_min_height(cx)
     }
 
     // -- footer ----------------------------------------------------------------------------------------------

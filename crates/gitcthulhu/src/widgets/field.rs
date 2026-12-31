@@ -426,7 +426,7 @@ impl Render for SearchField {
             .w_full()
             // 38 dp field + 4 dp padding on both sides (08 §4.3). A definite height lets the 48 dp close
             // button clamp to the strip instead of making it 56 dp high.
-            .h(dp(metrics::FIELD_H + 8.))
+            .h(dp(metrics::SEARCH_STRIP_H))
             .p(dp(4.))
             .bg(tokens.background)
             .flex()

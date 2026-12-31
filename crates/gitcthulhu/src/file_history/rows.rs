@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -16,6 +17,7 @@ use crate::theme::{TextStyleExt as _, Tokens};
 use crate::widgets::TooltipExt as _;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::date::{DateFormat, format_date, local_offset_minutes};
+use crate::widgets::file_row::hover_background;
 
 /// A history entry with the strings its row shows.
 #[derive(Clone)]
@@ -62,6 +64,8 @@ impl HistoryItem {
 /// What the rows of one frame share.
 pub(super) struct RowEnv {
     pub tokens: Tokens,
+    /// The highlighted row.
+    pub selected: Option<usize>,
     pub on_select: Rc<dyn Fn(usize, &mut Window, &mut App)>,
     /// Right button press on row `ix`: opens its context menu.
     pub on_menu: Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>,
@@ -72,7 +76,8 @@ pub(super) fn row(env: &RowEnv, item: &HistoryItem, ix: usize) -> impl IntoEleme
     let t = &env.tokens;
     let on_select = env.on_select.clone();
     let on_menu = env.on_menu.clone();
-    let hover = t.hover_layer();
+    let selected = env.selected == Some(ix);
+    let hover = hover_background(selected, t);
     div()
         .id((ids::HISTORY_ROW, ix))
         .w_full()
@@ -82,6 +87,7 @@ pub(super) fn row(env: &RowEnv, item: &HistoryItem, ix: usize) -> impl IntoEleme
         .items_center()
         .cursor_pointer()
         .text_color(t.on_background)
+        .when(selected, |row| row.bg(t.background_selected))
         .hover(move |s| s.bg(hover))
         .on_click(move |_: &ClickEvent, window, cx| on_select(ix, window, cx))
         .on_mouse_down(MouseButton::Right, move |ev, window, cx| {

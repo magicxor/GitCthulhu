@@ -103,6 +103,10 @@ pub const PANE_MIN_W: f32 = 150.; // 07 §5.3
 pub const PANE_MAX_FRACTION: f32 = 0.4; // 07 §5.3
 /// Right pane padding end/bottom (08 §1).
 pub const PANE_EDGE_PAD: f32 = 8.;
+/// Default height of the commit message box of the commit changes view (08 §5.1); the user resizes it.
+pub const COMMIT_MESSAGE_H: f32 = 120.;
+/// Its least height: two lines of text.
+pub const COMMIT_MESSAGE_MIN_H: f32 = 60.;
 pub const FRAME_DIVIDER_H: f32 = 1.; // 07 §7
 pub const BOTTOM_BAR_H: f32 = 32.; // 07 §7
 pub const BOTTOM_BAR_PAD_H: f32 = 16.; // 07 §7
@@ -110,6 +114,8 @@ pub const BOTTOM_BAR_PAD_H: f32 = 16.; // 07 §7
 // shared primitives - 07 §9, §10; 08 §0.5; 09 §0.3
 pub const HEADER_BAR_H: f32 = 34.; // 08 §0.5
 pub const FIELD_H: f32 = 38.; // 07 §10.1
+/// Height of the search strip under a list header: the field with 4 dp of padding above and below (08 §4.3).
+pub const SEARCH_STRIP_H: f32 = FIELD_H + 8.;
 pub const FIELD_BORDER: f32 = 2.; // 07 §10.1
 pub const RADIUS: f32 = 4.; // 07 §13.5
 pub const RADIUS_LG: f32 = 8.; // 07 §13.5

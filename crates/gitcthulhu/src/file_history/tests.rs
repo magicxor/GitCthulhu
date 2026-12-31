@@ -294,6 +294,181 @@ fn history_diff_follows_setting(cx: &mut TestAppContext) {
     });
 }
 
+/// The list has a cursor: the arrows work right after the view opened, and again after a click on a row; the diff
+/// follows, and the ends of the list stop the cursor.
+#[gpui_kit::test]
+fn arrow_keys_move_the_selected_commit(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    import_history(&f, 12);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .expect("window");
+    let view = open(cx, handle, &tab, FILE);
+    frame(cx, handle);
+    let selected = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).selected());
+    // The revision number in the shown diff: revision `n` adds the line "version n".
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .diff_doc(cx)
+                .map(|doc| doc.diff.new.as_ref().map(|side| side.id))
+        })
+    };
+
+    press(cx, handle, "up");
+    assert_eq!(selected(cx), None, "nothing is above no selection");
+    press(cx, handle, "down");
+    assert_eq!(selected(cx), Some(0), "Down starts at the newest commit");
+    let newest = shown(cx);
+    assert!(newest.is_some(), "its diff is shown");
+    press(cx, handle, "up");
+    assert_eq!(selected(cx), Some(0), "the first row stops the cursor");
+    press(cx, handle, "down");
+    assert_eq!(selected(cx), Some(1));
+    assert_ne!(shown(cx), newest, "the diff follows the cursor");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::HISTORY_ROW, 4usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+    press(cx, handle, "down");
+    assert_eq!(selected(cx), Some(5), "the arrows go on from a clicked row");
+
+    // The keyboard in the diff scrolls the diff; the next click on a row brings the arrows back.
+    let diff = cx.update(|cx| view.read(cx).diff_view().clone());
+    cx.update_window(handle, |_, window, cx| {
+        let focus = gpui_kit::Focusable::focus_handle(diff.read(cx), cx);
+        window.focus(&focus, cx);
+    })
+    .expect("window");
+    frame(cx, handle);
+    press(cx, handle, "down");
+    assert_eq!(selected(cx), Some(5), "the focused diff has the arrows");
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::HISTORY_ROW, 5usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+
+    for _ in 0..10 {
+        press(cx, handle, "down");
+    }
+    assert_eq!(selected(cx), Some(11), "the last row stops the cursor");
+    cx.update_window(handle, |_, window, _| {
+        let list = bounds(window, ids::HISTORY_LIST);
+        let row = bounds(window, (ids::HISTORY_ROW, 11usize));
+        assert!(
+            row.bottom() <= list.bottom() && row.top() >= list.top(),
+            "the cursor is scrolled into view"
+        );
+    })
+    .expect("window");
+
+    press(cx, handle, "escape");
+    cx.update(|cx| {
+        assert!(
+            tab.read(cx).ctx().ui.read(cx).history.is_none(),
+            "Escape closes the history while its list has the keyboard"
+        )
+    });
+}
+
+/// Moving the cursor towards the end of the loaded rows loads the next page.
+#[gpui_kit::test]
+fn arrow_keys_load_the_next_page(cx: &mut TestAppContext) {
+    let f = Fixture::new();
+    import_history(&f, 130);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .expect("window");
+    let view = open(cx, handle, &tab, FILE);
+    frame(cx, handle);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert_eq!(view.items().len(), m::PAGE_SIZE);
+            view.select(m::PAGE_SIZE - m::PAGE_AHEAD, cx);
+        })
+    });
+    press(cx, handle, "down");
+    frame(cx, handle);
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.selected(), Some(m::PAGE_SIZE - m::PAGE_AHEAD + 1));
+        assert_eq!(view.items().len(), 130, "the next page is loaded");
+    });
+}
+
+/// The header has the layout toggles of the main diff's header: they switch the shown diff between hunks and the
+/// complete file and between one column and two, and they are there before a commit is clicked.
+#[gpui_kit::test]
+fn header_toggles_switch_the_diff_layout(cx: &mut TestAppContext) {
+    use crate::diff::ids as diff_ids;
+
+    let f = Fixture::new();
+    import_history(&f, 3);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    let view = open(cx, handle, &tab, FILE);
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .expect("window");
+        frame(cx, handle);
+    };
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let doc = view.read(cx).diff_doc(cx).expect("the diff is shown");
+            (doc.mode, doc.rows.len())
+        })
+    };
+    cx.update_window(handle, |_, window, _| {
+        let header = bounds(window, ids::HISTORY_HEADER);
+        for id in [
+            diff_ids::TOGGLE_HUNKS,
+            diff_ids::TOGGLE_FULL_FILE,
+            diff_ids::TOGGLE_UNIFIED,
+            diff_ids::TOGGLE_SPLIT,
+        ] {
+            let toggle = bounds(window, id);
+            assert!(
+                toggle.top() >= header.top() && toggle.bottom() <= header.bottom(),
+                "{id} lies in the header"
+            );
+            assert!(
+                toggle.right() <= bounds(window, ids::HISTORY_CLOSE).left(),
+                "{id} stands before the close button"
+            );
+        }
+    })
+    .expect("window");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::HISTORY_ROW, 0usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+    let (mode, hunk_rows) = shown(cx);
+    assert_eq!(mode, DiffMode::Unified);
+
+    click(cx, diff_ids::TOGGLE_FULL_FILE);
+    let (_, full_rows) = shown(cx);
+    assert!(
+        full_rows > hunk_rows,
+        "the complete file has more rows than the hunk: {full_rows} > {hunk_rows}"
+    );
+    click(cx, diff_ids::TOGGLE_HUNKS);
+    assert_eq!(shown(cx), (DiffMode::Unified, hunk_rows));
+
+    click(cx, diff_ids::TOGGLE_SPLIT);
+    assert_eq!(shown(cx).0, DiffMode::Split);
+    assert_eq!(
+        cx.update(|cx| crate::settings::get_or_default(cx).diff_view),
+        DiffViewMode::Split,
+        "the toggle changes the setting the main diff follows too"
+    );
+    click(cx, diff_ids::TOGGLE_UNIFIED);
+    assert_eq!(shown(cx), (DiffMode::Unified, hunk_rows));
+}
+
 /// Spec 09 §2.2: X closes the history, and so does Esc; the split comes back.
 #[gpui_kit::test]
 fn history_closes_with_x_and_escape(cx: &mut TestAppContext) {

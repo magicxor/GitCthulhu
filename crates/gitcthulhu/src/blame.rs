@@ -483,6 +483,7 @@ impl Render for BlameView {
                 ids::BLAME_CLOSE,
                 ids::BLAME_TITLE,
                 path,
+                None,
                 move |window, cx| close_and_refocus(&ctx, window, cx),
                 cx,
             ))

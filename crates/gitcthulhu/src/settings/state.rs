@@ -78,6 +78,8 @@ pub struct UiState {
     pub third_pane_width: f32,
     /// Height of the terminal panel in dp.
     pub terminal_height: f32,
+    /// Height of the commit message box below the changed files of a commit, in dp (global for all tabs).
+    pub commit_message_height: f32,
     pub window: WindowState,
 }
 
@@ -90,6 +92,7 @@ impl Default for UiState {
             first_pane_width: metrics::SIDE_PANE_W,
             third_pane_width: metrics::RIGHT_PANE_W,
             terminal_height: metrics::TERMINAL_DEFAULT_H,
+            commit_message_height: metrics::COMMIT_MESSAGE_H,
             window: WindowState::default(),
         }
     }

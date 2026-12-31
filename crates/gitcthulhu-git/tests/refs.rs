@@ -223,15 +223,19 @@ fn version_sort() {
     let env = TestEnv::new();
     let fixture = env.repo("repo");
     commit(&fixture, "a.txt", "one");
-    for name in ["v1.10", "v1.9", "v1.2", "v10.0", "v1.9.1", "beta"] {
+    for name in [
+        "v1.10", "v1.9", "v1.2", "v10.0", "v1.9.1", "v1.9-rc1", "beta",
+    ] {
         fixture.git(&["tag", name]);
     }
     let list = refs::list(&fixture.open(), RefListOptions::ALL).expect("refs list");
     let names: Vec<_> = list.tags.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
-        ["beta", "v1.2", "v1.9", "v1.9.1", "v1.10", "v10.0"],
-        "digit runs compare numerically"
+        [
+            "v10.0", "v1.10", "v1.9.1", "v1.9", "v1.9-rc1", "v1.2", "beta"
+        ],
+        "the newest first; digit runs compare numerically"
     );
 }
 

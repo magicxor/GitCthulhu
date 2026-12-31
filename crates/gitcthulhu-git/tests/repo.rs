@@ -367,6 +367,20 @@ fn reload_sees_new_remote() {
     assert_eq!(names, ["origin"], "reload re-reads the configuration");
 }
 
+/// Writes an executable script that can be run at once. A child process writes it, because Linux does not run a file
+/// that is open for writing (`ETXTBSY`): a process that another test starts while this one writes the file holds a copy
+/// of the descriptor until it executes its own program.
+#[cfg(unix)]
+fn write_script(path: &std::path::Path, content: &str) {
+    let status = std::process::Command::new("sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(content)
+        .status()
+        .expect("sh can be started");
+    assert!(status.success(), "the script can be written");
+}
+
 #[test]
 fn git_too_old_is_reported() {
     let env = TestEnv::new();
@@ -378,13 +392,7 @@ fn git_too_old_is_reported() {
     #[cfg(windows)]
     std::fs::write(&fake, "@echo git version 2.30.0\r\n").expect("fake git can be written");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.30.0'\n")
-            .expect("fake git can be written");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
-            .expect("fake git can be made executable");
-    }
+    write_script(&fake, "#!/bin/sh\necho 'git version 2.30.0'\n");
 
     match env.runtime_with(|config| config.git_path = Some(fake.clone())) {
         Err(GitError::GitTooOld { found, required }) => {

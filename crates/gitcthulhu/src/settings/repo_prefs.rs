@@ -1,6 +1,6 @@
 //! `repos.json`: per-repository preferences keyed by canonical repository path (spec 21 §7.4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::io::{Loaded, load, write_atomic};
 use super::state::canonical;
 use crate::log_view::columns::LogColumns;
+use crate::tab::ui::SideExpansion;
 
 /// Sign-off configuration of one repository (replaces Gitnuro's per-repo INI).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +16,18 @@ use crate::log_view::columns::LogColumns;
 pub struct Signoff {
     pub enabled: bool,
     pub text: String,
+}
+
+/// What is open and what is collapsed in the side panel of one repository.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidePanelPrefs {
+    /// The expanded sections.
+    pub expanded: SideExpansion,
+    /// Names of the remotes whose branch lists are collapsed.
+    pub remotes_collapsed: BTreeSet<String>,
+    /// Keys of the collapsed branch folders (`side_panel::model::folder_key`).
+    pub folders_collapsed: BTreeSet<String>,
 }
 
 /// Preferences of one repository.
@@ -31,6 +44,9 @@ pub struct RepoPref {
     /// The columns of the log: which are shown and how wide they are.
     #[serde(deserialize_with = "lenient_log_columns")]
     pub log_columns: LogColumns,
+    /// The open and collapsed trees of the side panel.
+    #[serde(deserialize_with = "lenient_side_panel")]
+    pub side_panel: SidePanelPrefs,
 }
 
 /// Reads `log_columns` without ever failing: a value that does not fit resets only the columns, where an error would
@@ -42,6 +58,14 @@ fn lenient_log_columns<'de, D: serde::Deserializer<'de>>(
     Ok(serde_json::from_value::<LogColumns>(value)
         .unwrap_or_default()
         .sanitized())
+}
+
+/// Reads `side_panel` like [`lenient_log_columns`]: a value that does not fit resets only the side panel.
+fn lenient_side_panel<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SidePanelPrefs, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// All repository preferences.

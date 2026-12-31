@@ -34,6 +34,8 @@ pub const ROW_ICON_PAD_START: f32 = 32.; // 07 §6.4
 pub const ROW_ICON_PAD_END: f32 = 8.; // 07 §6.4
 /// Extra left padding of remote branches (icon x = 56, text x = 80).
 pub const REMOTE_BRANCH_EXTRA_PAD: f32 = 24.; // 07 §6.5
+/// Extra left padding of the rows in a branch folder, per level.
+pub const BRANCH_FOLDER_INDENT: f32 = 16.;
 /// Horizontal padding of trailing row content ("HEAD", the submodule state letter, ahead/behind).
 pub const ROW_TRAILING_PAD_H: f32 = 16.; // 07 §6.5
 /// Space between two trailing items of one row (ahead/behind and "HEAD").

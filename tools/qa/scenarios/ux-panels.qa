@@ -1,0 +1,29 @@
+# The side panel, the commit message box and the file history on the "rich" fixture: branch folders (fix/typo and
+# fix/wording, local and on origin), the 8 dp gutter above the commit message, and the file history with a selected
+# commit (Down selects without a click) and the diff mode toggles in its header.
+resize 1280x720
+set theme dark
+open repository rich
+wait idle
+shot ux-01-local-folder
+expand side sections
+wait idle
+shot ux-02-all-sections
+select log row 3
+wait idle
+shot ux-03-commit-message
+open history src/app.txt
+wait idle
+shot ux-04-history-opened
+key down
+key down
+wait idle
+shot ux-05-history-selected
+set diff split
+wait idle
+shot ux-06-history-split
+set theme light
+wait idle
+shot ux-07-history-light
+close view
+assert no error

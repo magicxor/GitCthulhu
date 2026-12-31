@@ -1,6 +1,9 @@
 //! The flattened row model of the side panel (owned by G3 after G0b; spec 21 §4.3). Rows are rebuilt (pure, UI
 //! thread) on refs/submodules/worktrees changes, filter changes and expansion changes; the Worktrees section exists
 //! only when `worktrees::section_enabled(cx)` (milestone 1: never).
+//!
+//! Local branches and the branches of a remote that share a prefix up to a `/` are grouped into folders
+//! ([`BranchRows`]).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -91,6 +94,15 @@ impl Section {
     }
 }
 
+/// Where a branch or folder row stands in the tree of branch folders. The default is the top level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// How many folders the row is in.
+    pub depth: usize,
+    /// The part of the full branch name (bytes, up to and including a `/`) that these folders show already.
+    pub prefix: usize,
+}
+
 /// One row of the flattened list; indexes point into the model's ref lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SideRow {
@@ -101,6 +113,20 @@ pub enum SideRow {
     },
     LocalBranch {
         ix: usize,
+        place: Place,
+    },
+    /// Two or more branches with a common prefix.
+    BranchFolder {
+        /// Identifies the folder ([`folder_key`]).
+        key: String,
+        /// The folder holds branches of a remote.
+        remote: bool,
+        /// The part of the prefix that the folders around this one do not show, without the last `/`.
+        label: String,
+        place: Place,
+        /// The branches in the folder and in the folders inside it.
+        count: usize,
+        collapsed: bool,
     },
     Remote {
         ix: usize,
@@ -109,6 +135,7 @@ pub enum SideRow {
     RemoteBranch {
         remote: usize,
         ix: usize,
+        place: Place,
     },
     Tag {
         ix: usize,
@@ -138,6 +165,100 @@ pub struct RowInputs<'a> {
     pub expanded: &'a SideExpansion,
     /// Names of the remotes whose branch lists are collapsed.
     pub remotes_collapsed: &'a BTreeSet<String>,
+    /// Keys of the collapsed branch folders ([`folder_key`]). A filter shows every folder open, so that no match is
+    /// hidden.
+    pub folders_collapsed: &'a BTreeSet<String>,
+}
+
+/// The key of the folder of the branches below `path` (`fix/ui`): local ones, or those of `remote`.
+pub fn folder_key(remote: Option<&str>, path: &str) -> String {
+    match remote {
+        Some(remote) => format!("remote:{remote}:{path}"),
+        None => format!("local:{path}"),
+    }
+}
+
+/// Appends the rows of one list of branches (the local ones, or those of one remote), grouped into folders.
+///
+/// Branches with a common prefix up to a `/` form a folder when there are at least two of them. Folders nest, but a
+/// folder that would hold only another folder is one with it (`fix/ui`). Folders and branches are sorted together,
+/// case-insensitively.
+struct BranchRows<'a, F: Fn(usize, Place) -> SideRow> {
+    rows: &'a mut Vec<SideRow>,
+    /// The remote whose branches these are.
+    remote: Option<&'a str>,
+    /// Keys of the collapsed folders; `None` shows all of them open.
+    collapsed: Option<&'a BTreeSet<String>>,
+    /// Makes the row of the branch with the given index.
+    branch: F,
+}
+
+impl<F: Fn(usize, Place) -> SideRow> BranchRows<'_, F> {
+    /// Appends the rows of `branches` (name, index).
+    fn push(&mut self, mut branches: Vec<(&str, usize)>) {
+        // By path component, so that the branches of a folder are neighbours.
+        branches.sort_by_cached_key(|&(name, _)| {
+            name.split('/')
+                .map(|part| (part.to_lowercase(), part))
+                .collect::<Vec<_>>()
+        });
+        self.push_level(&branches, Place::default());
+    }
+
+    /// Appends the rows of the sorted `branches`, which all have the prefix of `place`.
+    fn push_level(&mut self, branches: &[(&str, usize)], place: Place) {
+        let mut rest = branches;
+        while let Some(&(name, ix)) = rest.first() {
+            let in_folder = match name[place.prefix..].find('/') {
+                Some(slash) => {
+                    let folder = &name[..=place.prefix + slash];
+                    rest.iter()
+                        .take_while(|(name, _)| name.starts_with(folder))
+                        .count()
+                }
+                None => 1,
+            };
+            let (inside, after) = rest.split_at(in_folder.max(1));
+            rest = after;
+            if let [(first, _), .., (last, _)] = inside {
+                self.push_folder(inside, common_folder(first, last), place);
+            } else {
+                self.rows.push((self.branch)(ix, place));
+            }
+        }
+    }
+
+    /// Appends the folder of `branches`, whose names all begin with `prefix` (it ends with a `/`), and its content.
+    fn push_folder(&mut self, branches: &[(&str, usize)], prefix: &str, place: Place) {
+        let path = prefix.trim_end_matches('/');
+        let key = folder_key(self.remote, path);
+        let collapsed = self.collapsed.is_some_and(|keys| keys.contains(&key));
+        self.rows.push(SideRow::BranchFolder {
+            key,
+            remote: self.remote.is_some(),
+            label: path[place.prefix..].to_owned(),
+            place,
+            count: branches.len(),
+            collapsed,
+        });
+        if !collapsed {
+            let inside = Place {
+                depth: place.depth + 1,
+                prefix: prefix.len(),
+            };
+            self.push_level(branches, inside);
+        }
+    }
+}
+
+/// The longest common prefix of two branch names that ends with a `/`.
+fn common_folder<'a>(a: &'a str, b: &str) -> &'a str {
+    let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let end = a.as_bytes()[..common]
+        .iter()
+        .rposition(|b| *b == b'/')
+        .map_or(0, |slash| slash + 1);
+    &a[..end]
 }
 
 /// Case-insensitive substring match; `needle_lower` must already be lower-case (07 §6.2).
@@ -166,16 +287,14 @@ pub fn build_rows(inputs: &RowInputs<'_>) -> Vec<SideRow> {
         None => (&[], &[], &[], &[]),
     };
 
-    // Local branches: the current one first, then by name, case-insensitive; filtered on the full ref name.
-    let mut local: Vec<usize> = (0..local_all.len())
+    let folders_collapsed = needle.is_empty().then_some(inputs.folders_collapsed);
+
+    // Local branches: the current one first, outside the folders; filtered on the full ref name.
+    let local: Vec<usize> = (0..local_all.len())
         .filter(|&ix| {
             needle.is_empty() || matches_filter(&needle, &local_all[ix].full.as_bstr().to_string())
         })
         .collect();
-    local.sort_by_cached_key(|&ix| {
-        let b = &local_all[ix];
-        (!b.is_head, b.name.to_lowercase())
-    });
     header(
         &mut rows,
         Section::LocalBranches,
@@ -183,7 +302,22 @@ pub fn build_rows(inputs: &RowInputs<'_>) -> Vec<SideRow> {
         inputs.expanded,
     );
     if inputs.expanded.local {
-        rows.extend(local.into_iter().map(|ix| SideRow::LocalBranch { ix }));
+        let (head, others): (Vec<usize>, Vec<usize>) =
+            local.into_iter().partition(|&ix| local_all[ix].is_head);
+        let row = |ix, place| SideRow::LocalBranch { ix, place };
+        rows.extend(head.into_iter().map(|ix| row(ix, Place::default())));
+        BranchRows {
+            rows: &mut rows,
+            remote: None,
+            collapsed: folders_collapsed,
+            branch: row,
+        }
+        .push(
+            others
+                .into_iter()
+                .map(|ix| (local_all[ix].name.as_str(), ix))
+                .collect(),
+        );
     }
 
     // Remotes: the headers stay visible, their branches are filtered on the simple name.
@@ -196,16 +330,24 @@ pub fn build_rows(inputs: &RowInputs<'_>) -> Vec<SideRow> {
                 collapsed,
             });
             if !collapsed {
-                rows.extend(
+                BranchRows {
+                    rows: &mut rows,
+                    remote: Some(&remote.name),
+                    collapsed: folders_collapsed,
+                    branch: |ix, place| SideRow::RemoteBranch {
+                        remote: remote_ix,
+                        ix,
+                        place,
+                    },
+                }
+                .push(
                     remote
                         .branches
                         .iter()
                         .enumerate()
                         .filter(|(_, b)| matches_filter(&needle, &b.name))
-                        .map(|(ix, _)| SideRow::RemoteBranch {
-                            remote: remote_ix,
-                            ix,
-                        }),
+                        .map(|(ix, b)| (b.name.as_str(), ix))
+                        .collect(),
                 );
             }
         }

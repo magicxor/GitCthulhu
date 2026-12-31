@@ -16,7 +16,7 @@ pub(super) fn register(cx: &mut App) {
         Verb::new(
             "expand side sections",
             "expand side sections",
-            "Expands every section of the side panel (Local branches, Remotes, Tags, Stashes, Submodules) and each remote",
+            "Expands every section of the side panel (Local branches, Remotes, Tags, Stashes, Submodules), each remote and each branch folder",
             |_, cx, _| {
                 let ctx = active_ctx(cx)?;
                 ctx.ui.update(cx, |ui, cx| {
@@ -29,6 +29,7 @@ pub(super) fn register(cx: &mut App) {
                         worktrees: ui.side_expanded.worktrees,
                     };
                     ui.remotes_collapsed.clear();
+                    ui.folders_collapsed.clear();
                     cx.emit(RepoUiEvent::TogglesChanged);
                     cx.notify();
                 });

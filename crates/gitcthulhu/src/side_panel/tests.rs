@@ -12,7 +12,7 @@ use gpui_kit::{
     point, px,
 };
 
-use super::model::{RowInputs, Section, SideRow, build_rows, submodule_state};
+use super::model::{Place, RowInputs, Section, SideRow, build_rows, folder_key, submodule_state};
 use super::{SidePanelView, ids};
 use crate::backend::present::OpFailure;
 use crate::backend::{
@@ -288,6 +288,7 @@ fn rows_of(seed: &RepoSeed, filter: &str, expanded: &SideExpansion) -> Vec<SideR
         filter,
         expanded,
         remotes_collapsed: &collapsed,
+        folders_collapsed: &BTreeSet::new(),
     })
 }
 
@@ -330,7 +331,13 @@ fn filter_rules_per_kind() {
     // Local branches: the FULL ref name (so "heads/" matches all of them), case-insensitive.
     let rows = rows_of(&seed, "REFS/HEADS/FEA", &expanded);
     assert_eq!(header_count(&rows, Section::LocalBranches), 1);
-    assert!(rows.contains(&SideRow::LocalBranch { ix: 0 }), "feature");
+    assert!(
+        rows.contains(&SideRow::LocalBranch {
+            ix: 0,
+            place: Place::default()
+        }),
+        "feature"
+    );
     let rows = rows_of(&seed, "heads", &expanded);
     assert_eq!(
         header_count(&rows, Section::LocalBranches),
@@ -349,11 +356,20 @@ fn filter_rules_per_kind() {
         ix: 1,
         collapsed: false
     }));
-    assert!(rows.contains(&SideRow::RemoteBranch { remote: 0, ix: 0 }));
+    assert!(rows.contains(&SideRow::RemoteBranch {
+        remote: 0,
+        ix: 0,
+        place: Place::default()
+    }));
     assert!(
         !rows.iter().any(|r| matches!(
             r,
-            SideRow::RemoteBranch { remote: 1, .. } | SideRow::RemoteBranch { remote: 0, ix: 1 }
+            SideRow::RemoteBranch { remote: 1, .. }
+                | SideRow::RemoteBranch {
+                    remote: 0,
+                    ix: 1,
+                    ..
+                }
         )),
         "only origin/dev matches"
     );
@@ -405,12 +421,157 @@ fn local_branches_sort_current_first_then_case_insensitive() {
     let order: Vec<usize> = rows
         .iter()
         .filter_map(|r| match r {
-            SideRow::LocalBranch { ix } => Some(*ix),
+            SideRow::LocalBranch { ix, .. } => Some(*ix),
             _ => None,
         })
         .collect();
     // indexes: 0 feature, 1 main (HEAD), 2 Zeta
     assert_eq!(order, [1, 0, 2], "main (HEAD), feature, Zeta");
+}
+
+/// The branch and folder rows of a repository with the local branches `names` (the first one is HEAD) and the same
+/// branches on `origin`, one line per row: indented by depth, a folder with its state and number of branches.
+fn branch_outline(names: &[&str], filter: &str, folders_collapsed: &[&str]) -> (String, String) {
+    let mut seed = refs_seed();
+    seed.refs.local = names
+        .iter()
+        .enumerate()
+        .map(|(ix, name)| local(name, oid(10), ix == 0))
+        .collect();
+    seed.refs.remotes.truncate(1);
+    seed.refs.remotes[0].branches = names
+        .iter()
+        .map(|name| remote_branch("origin", name, oid(10)))
+        .collect();
+    let folders_collapsed = folders_collapsed.iter().map(|k| (*k).to_owned()).collect();
+    let rows = build_rows(&RowInputs {
+        refs: Some(&seed.refs),
+        submodules: &[],
+        worktrees: None,
+        filter,
+        expanded: &all_expanded(),
+        remotes_collapsed: &BTreeSet::new(),
+        folders_collapsed: &folders_collapsed,
+    });
+    let (mut on_local, mut on_remote) = (String::new(), String::new());
+    for row in &rows {
+        let (out, place, text) = match row {
+            SideRow::LocalBranch { ix, place } => {
+                (&mut on_local, place, names[*ix][place.prefix..].to_owned())
+            }
+            SideRow::RemoteBranch { ix, place, .. } => {
+                (&mut on_remote, place, names[*ix][place.prefix..].to_owned())
+            }
+            SideRow::BranchFolder {
+                remote,
+                label,
+                place,
+                count,
+                collapsed,
+                ..
+            } => (
+                if *remote {
+                    &mut on_remote
+                } else {
+                    &mut on_local
+                },
+                place,
+                format!("{} {label} ({count})", if *collapsed { "+" } else { "-" }),
+            ),
+            _ => continue,
+        };
+        out.push_str(&"  ".repeat(place.depth));
+        out.push_str(&text);
+        out.push('\n');
+    }
+    (on_local, on_remote)
+}
+
+/// Two or more branches with a common prefix are a folder, one alone is not; folders nest, and one that would hold
+/// only another folder is one with it. The current branch stays on top with its full name.
+#[test]
+fn branches_with_a_common_prefix_are_in_folders() {
+    let names = [
+        "fix/current",
+        "main",
+        "fix/ui",
+        "Zeta",
+        "fix/backend",
+        "alone/branch",
+        "team/a/one",
+        "fix-it",
+        "team/a/two",
+        "fix/bug/19531",
+        "fix/bug/19532",
+        "Fix/case",
+    ];
+    let (on_local, on_remote) = branch_outline(&names, "", &[]);
+    assert_eq!(
+        on_local,
+        "\
+fix/current
+alone/branch
+Fix/case
+- fix (4)
+  backend
+  - bug (2)
+    19531
+    19532
+  ui
+fix-it
+main
+- team/a (2)
+  one
+  two
+Zeta
+"
+    );
+    assert_eq!(
+        on_remote,
+        "\
+alone/branch
+Fix/case
+- fix (5)
+  backend
+  - bug (2)
+    19531
+    19532
+  current
+  ui
+fix-it
+main
+- team/a (2)
+  one
+  two
+Zeta
+",
+        "a remote has no current branch"
+    );
+}
+
+/// A collapsed folder hides its content in its own list only; a filter opens all folders and groups what is left.
+#[test]
+fn collapsed_branch_folders_and_the_filter() {
+    let names = ["main", "fix/ui", "fix/bug/1", "fix/bug/2", "dev/ui"];
+    let folder = folder_key(None, "fix");
+    assert_eq!(
+        branch_outline(&names, "", &[&folder]),
+        (
+            "main\ndev/ui\n+ fix (3)\n".to_owned(),
+            "dev/ui\n- fix (3)\n  - bug (2)\n    1\n    2\n  ui\nmain\n".to_owned(),
+        )
+    );
+    let nested = folder_key(Some("origin"), "fix/bug");
+    let (_, on_remote) = branch_outline(&names, "", &[&nested]);
+    assert_eq!(on_remote, "dev/ui\n- fix (3)\n  + bug (2)\n  ui\nmain\n");
+
+    let (on_local, _) = branch_outline(&names, "/bug", &[&folder]);
+    assert_eq!(on_local, "- fix/bug (2)\n  1\n  2\n", "no match is hidden");
+    let (on_local, _) = branch_outline(&names, "/ui", &[&folder]);
+    assert_eq!(
+        on_local, "dev/ui\nfix/ui\n",
+        "one match of a folder needs no folder"
+    );
 }
 
 #[test]
@@ -427,6 +588,7 @@ fn collapsed_sections_and_remotes_hide_their_rows() {
         filter: "",
         expanded: &expanded,
         remotes_collapsed: &collapsed,
+        folders_collapsed: &BTreeSet::new(),
     });
     assert!(
         rows.contains(&SideRow::Remote {
@@ -436,11 +598,19 @@ fn collapsed_sections_and_remotes_hide_their_rows() {
         "the collapsed remote row stays"
     );
     assert!(
-        !rows.contains(&SideRow::RemoteBranch { remote: 0, ix: 0 }),
+        !rows.contains(&SideRow::RemoteBranch {
+            remote: 0,
+            ix: 0,
+            place: Place::default()
+        }),
         "its branches are hidden"
     );
     assert!(
-        rows.contains(&SideRow::RemoteBranch { remote: 1, ix: 0 }),
+        rows.contains(&SideRow::RemoteBranch {
+            remote: 1,
+            ix: 0,
+            place: Place::default()
+        }),
         "other remotes are unaffected"
     );
     assert!(
@@ -464,6 +634,7 @@ fn no_refs_yield_empty_sections() {
         filter: "",
         expanded: &SideExpansion::default(),
         remotes_collapsed: &collapsed,
+        folders_collapsed: &BTreeSet::new(),
     });
     assert_eq!(rows.len(), 5, "five headers and nothing else");
 }
@@ -501,6 +672,7 @@ fn filter_applies_to_worktrees() {
             filter,
             expanded: &all_expanded(),
             remotes_collapsed: &collapsed,
+            folders_collapsed: &BTreeSet::new(),
         })
     };
     let shown = |rows: &[SideRow]| -> Vec<usize> {
@@ -768,6 +940,94 @@ fn header_click_toggles_section(cx: &mut TestAppContext) {
     .expect("window");
     let expanded = cx.update(|cx| ctx.ui.read(cx).side_expanded.clone());
     assert!(expanded.tags && !expanded.local);
+}
+
+/// Folder rows look like branch rows with a folder icon; what is inside is indented by 16 dp per level. A click closes
+/// and opens a folder, and the state is stored for the repository. The branches inside act as everywhere.
+#[gpui_kit::test]
+fn branch_folders_indent_toggle_and_check_out(cx: &mut TestAppContext) {
+    let fx = two_commit_fixture();
+    for name in ["fix/ui", "fix/backend"] {
+        fx.git(&["branch", name]);
+    }
+    let (handle, _app, tab) = mount_fixture(cx, &fx, DEFAULT_SIZE);
+    let ctx = ctx_of(&tab, cx);
+    frame(cx, handle);
+    let folder = ids::folder("local:fix");
+    let branch = ids::branch("refs/heads/fix/ui");
+    let stored = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let path = tab.read(cx).path().clone();
+            cx.global::<crate::app::AppState>()
+                .repo_prefs
+                .get(&path)
+                .side_panel
+                .folders_collapsed
+        })
+    };
+    cx.update_window(handle, |_, window, cx| {
+        let x = |id| {
+            bounds(window, id).origin.x.as_f32() - bounds(window, ids::SIDE_PANEL).origin.x.as_f32()
+        };
+        assert_eq!(x(ids::child(folder.clone(), "icon")), 32., "like a branch");
+        assert_eq!(x(ids::child(folder.clone(), "text")), 56.);
+        assert_eq!(x(ids::child(branch.clone(), "icon")), 32. + 16.);
+        assert_eq!(x(ids::child(branch.clone(), "text")), 56. + 16.);
+        assert_height(window, folder.clone(), 36.);
+        window.click(folder.clone(), cx);
+    })
+    .expect("window");
+    frame(cx, handle);
+    assert_eq!(stored(cx), BTreeSet::from(["local:fix".to_owned()]));
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find(branch.clone()).is_none(), "collapsed");
+    })
+    .expect("window");
+
+    // With a filter the folder is open and a click leaves its state alone.
+    let set_filter = |cx: &mut TestAppContext, text: &'static str| {
+        cx.update(|cx| {
+            ctx.ui.update(cx, |ui, cx| {
+                ui.side_filter = text.into();
+                cx.notify();
+            })
+        });
+        frame(cx, handle);
+    };
+    set_filter(cx, "fix");
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find(branch.clone()).is_some());
+        window.click(folder.clone(), cx);
+    })
+    .expect("window");
+    frame(cx, handle);
+    assert_eq!(stored(cx), BTreeSet::from(["local:fix".to_owned()]));
+    set_filter(cx, "");
+
+    cx.update_window(handle, |_, window, cx| window.click(folder.clone(), cx))
+        .expect("window");
+    frame(cx, handle);
+    assert!(stored(cx).is_empty(), "open again");
+    cx.update_window(handle, |_, window, cx| {
+        window.double_click(branch.clone(), cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+    frame(cx, handle);
+    assert_eq!(head_name(&tab, cx).as_deref(), Some("fix/ui"));
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(
+            bounds(window, ids::child(branch.clone(), "icon")).origin.x
+                - bounds(window, ids::SIDE_PANEL).origin.x,
+            px(32.),
+            "the current branch stands on top, outside the folders"
+        );
+        assert!(
+            window.try_find(folder.clone()).is_none(),
+            "fix/backend alone needs no folder"
+        );
+    })
+    .expect("window");
 }
 
 /// What the user expanded and collapsed is what the next tab of the same repository opens with (and so does the next

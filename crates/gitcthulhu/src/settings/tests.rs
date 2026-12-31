@@ -327,6 +327,7 @@ fn side_panel_roundtrip_and_a_bad_value_resets_only_the_side_panel() {
             ..SideExpansion::default()
         },
         remotes_collapsed: ["origin".to_owned()].into(),
+        folders_collapsed: ["local:fix".to_owned()].into(),
     };
     let mut prefs = RepoPrefs::default();
     prefs.edit(&repo, |p| p.side_panel = side_panel.clone());

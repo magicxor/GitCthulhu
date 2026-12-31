@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::SidePanelView;
 use super::ids;
-use super::model::{Section, SideRow, stash_title, submodule_is_valid, submodule_state};
+use super::model::{Place, Section, SideRow, stash_title, submodule_is_valid, submodule_state};
 use crate::backend::{
     AheadBehind, ByteSlice as _, FullName, LocalBranch, ObjectId, RemoteBranch, RemoteInfo,
     StashInfo, SubmoduleInfo, TagInfo,
@@ -40,7 +40,7 @@ struct Entry {
     trailing: Vec<AnyElement>,
 }
 
-/// An entry row (07 §6.4): full-width hover layer, selection background after `extra_pad`, 16 dp icon at
+/// An entry row (07 §6.4): full-width hover layer and selection background, 16 dp icon at
 /// `32 + extra_pad`, clipped one-line text, then the trailing content.
 fn entry(
     e: Entry,
@@ -51,12 +51,8 @@ fn entry(
 ) -> AnyElement {
     let tokens = *tokens;
     let id: ElementId = e.id.into();
-    // The hover/press layer lies over the selection (Compose draws the indication on top of the background). A
-    // selected row without extra padding (every selectable kind; remote branches are never selected) paints its
-    // selection on the row itself, with the layers blended onto it; with extra padding the inner box paints it.
-    let outer_selected = e.selected && e.extra_pad == 0.;
-    let inner_selected = e.selected && e.extra_pad > 0.;
-    let base = outer_selected.then_some(tokens.background_selected);
+    // The hover/press layer lies over the selection (Compose draws the indication on top of the background).
+    let base = e.selected.then_some(tokens.background_selected);
     let layer = move |l: gpui_kit::Hsla| base.map_or(l, |b| b.blend(l));
     div()
         .id(id.clone())
@@ -77,7 +73,6 @@ fn entry(
                 .flex()
                 .flex_row()
                 .items_center()
-                .when(inner_selected, |row| row.bg(tokens.background_selected))
                 .child(
                     div()
                         .flex_none()
@@ -137,6 +132,16 @@ pub(crate) fn ahead_behind_text(ab: &AheadBehind) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// The name of a branch as its row shows it: without the folders the row is in.
+fn name_in_folder(name: &str, place: Place) -> SharedString {
+    SharedString::from(name.get(place.prefix..).unwrap_or(name).to_owned())
+}
+
+/// The extra left padding of a row in branch folders.
+fn folder_pad(place: Place) -> f32 {
+    place.depth as f32 * m::BRANCH_FOLDER_INDENT
+}
+
 impl SidePanelView {
     /// One row of the list.
     pub(super) fn render_row(
@@ -168,7 +173,7 @@ impl SidePanelView {
         let local = |ix: usize| refs_value.as_ref().and_then(|r| r.local.get(ix));
         match *row {
             SideRow::Header { .. } => blank(height),
-            SideRow::LocalBranch { ix } => {
+            SideRow::LocalBranch { ix, place } => {
                 let Some(branch) = local(ix) else {
                     return blank(height);
                 };
@@ -179,15 +184,16 @@ impl SidePanelView {
                 let ab = pair
                     .and_then(|p| ahead_behind.get(&p))
                     .and_then(ahead_behind_text);
-                self.local_branch_row(branch, ab, &selection, height, &tokens, cx)
+                self.local_branch_row(branch, place, ab, &selection, height, &tokens, cx)
             }
+            SideRow::BranchFolder { .. } => self.folder_row(row, height, &tokens, cx),
             SideRow::Remote { ix, .. } => {
                 let Some(remote) = refs_value.as_ref().and_then(|r| r.remotes.get(ix)) else {
                     return blank(height);
                 };
                 self.remote_row(remote, height, &tokens, cx)
             }
-            SideRow::RemoteBranch { remote, ix } => {
+            SideRow::RemoteBranch { remote, ix, place } => {
                 let Some(branch) = refs_value
                     .as_ref()
                     .and_then(|r| r.remotes.get(remote))
@@ -195,7 +201,7 @@ impl SidePanelView {
                 else {
                     return blank(height);
                 };
-                self.remote_branch_row(branch, height, &tokens, cx)
+                self.remote_branch_row(branch, place, height, &tokens, cx)
             }
             SideRow::Tag { ix } => {
                 let Some(tag) = refs_value.as_ref().and_then(|r| r.tags.get(ix)) else {
@@ -350,9 +356,11 @@ impl SidePanelView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn local_branch_row(
         &self,
         branch: &LocalBranch,
+        place: Place,
         ahead_behind: Option<String>,
         selection: &Selection,
         height: f32,
@@ -406,10 +414,10 @@ impl SidePanelView {
             Entry {
                 id: ids::branch(&full_text),
                 role: AppIcon::Branch,
-                text: SharedString::from(branch.name.clone()),
+                text: name_in_folder(&branch.name, place),
                 bold: branch.is_head,
                 selected,
-                extra_pad: 0.,
+                extra_pad: folder_pad(place),
                 trailing,
             },
             height,
@@ -418,6 +426,58 @@ impl SidePanelView {
                 this.on_branch_click(&full, target, current, ev.click_count(), window, cx);
             }),
             context_menu(menu_target, refs::local_branch),
+        )
+    }
+
+    /// A folder of branches: a folder icon (open or closed) where a branch has its own, the common prefix, the number of
+    /// branches. A click opens and closes it.
+    fn folder_row(
+        &self,
+        row: &SideRow,
+        height: f32,
+        tokens: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let SideRow::BranchFolder {
+            key,
+            remote,
+            label,
+            place,
+            count,
+            collapsed,
+        } = row
+        else {
+            return blank(height);
+        };
+        let remote_pad = if *remote {
+            m::REMOTE_BRANCH_EXTRA_PAD
+        } else {
+            0.
+        };
+        let count = trailing_text(count.to_string(), tokens)
+            .text_caption()
+            .into_any_element();
+        let toggled = key.clone();
+        entry(
+            Entry {
+                id: ids::folder(key),
+                role: if *collapsed {
+                    AppIcon::Folder
+                } else {
+                    AppIcon::FolderOpen
+                },
+                text: SharedString::from(label.clone()),
+                bold: false,
+                selected: false,
+                extra_pad: remote_pad + folder_pad(*place),
+                trailing: vec![count],
+            },
+            height,
+            tokens,
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_folder(&toggled, window, cx);
+            }),
+            Box::new(|_, _, _| {}),
         )
     }
 
@@ -452,6 +512,7 @@ impl SidePanelView {
     fn remote_branch_row(
         &self,
         branch: &RemoteBranch,
+        place: Place,
         height: f32,
         tokens: &Tokens,
         cx: &mut Context<Self>,
@@ -463,10 +524,10 @@ impl SidePanelView {
             Entry {
                 id: ids::remote_branch(&full_text),
                 role: AppIcon::Branch,
-                text: SharedString::from(branch.name.clone()),
+                text: name_in_folder(&branch.name, place),
                 bold: false,
                 selected: false,
-                extra_pad: m::REMOTE_BRANCH_EXTRA_PAD,
+                extra_pad: m::REMOTE_BRANCH_EXTRA_PAD + folder_pad(place),
                 trailing: Vec::new(),
             },
             height,
@@ -685,6 +746,22 @@ impl SidePanelView {
         self.ctx.ui.update(cx, |ui, cx| {
             if !ui.remotes_collapsed.remove(&name) {
                 ui.remotes_collapsed.insert(name);
+            }
+            cx.emit(RepoUiEvent::TogglesChanged);
+            cx.notify();
+        });
+        self.save_expansion(window, cx);
+    }
+
+    /// Collapses or expands a branch folder. While a filter shows all folders open there is nothing to toggle.
+    pub(super) fn toggle_folder(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ctx.ui.read(cx).side_filter.is_empty() {
+            return;
+        }
+        let key = key.to_owned();
+        self.ctx.ui.update(cx, |ui, cx| {
+            if !ui.folders_collapsed.remove(&key) {
+                ui.folders_collapsed.insert(key);
             }
             cx.emit(RepoUiEvent::TogglesChanged);
             cx.notify();

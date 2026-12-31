@@ -2,7 +2,7 @@
 //! of section headers and ref rows (local branches, remotes with their branches, tags, stashes, submodules).
 //!
 //! Rows are rebuilt (pure, UI thread) when the refs, submodules or worktrees change, the filter changes or a
-//! section or remote is expanded or collapsed ([`model::build_rows`]); only the visible rows are turned into
+//! section, remote or branch folder is expanded or collapsed ([`model::build_rows`]); only the visible rows are turned into
 //! elements. After each paint the panel asks the tab for ahead/behind counts of the visible local branches that have
 //! a tracking ref (deferred, never during render). Expansion state, the filter and the selection live in
 //! [`RepoUi`](crate::tab::ui::RepoUi) / the model, never in per-row entities; the tab keeps the expansion state per
@@ -78,6 +78,11 @@ pub mod ids {
         format!("side:branch:{full}").into()
     }
 
+    /// A branch folder row (`key` = `local:fix`, see `model::folder_key`).
+    pub fn folder(key: &str) -> SharedString {
+        format!("side:folder:{key}").into()
+    }
+
     /// A remote row.
     pub fn remote(name: &str) -> SharedString {
         format!("side:remote:{name}").into()
@@ -113,6 +118,7 @@ struct Built {
     filter: SharedString,
     expanded: SideExpansion,
     collapsed: BTreeSet<String>,
+    folders_collapsed: BTreeSet<String>,
     worktrees_enabled: bool,
     valid: bool,
 }
@@ -172,6 +178,7 @@ impl SidePanelView {
                 filter: SharedString::default(),
                 expanded: SideExpansion::default(),
                 collapsed: BTreeSet::new(),
+                folders_collapsed: BTreeSet::new(),
                 worktrees_enabled: false,
                 valid: false,
             },
@@ -233,12 +240,13 @@ impl SidePanelView {
 
     /// Rebuilds the flattened rows when any of their inputs changed.
     fn ensure_rows(&mut self, cx: &mut Context<Self>) {
-        let (filter, expanded, collapsed) = {
+        let (filter, expanded, collapsed, folders_collapsed) = {
             let ui = self.ctx.ui.read(cx);
             (
                 ui.side_filter.clone(),
                 ui.side_expanded.clone(),
                 ui.remotes_collapsed.clone(),
+                ui.folders_collapsed.clone(),
             )
         };
         let worktrees_enabled = crate::worktrees::section_enabled(cx);
@@ -248,6 +256,7 @@ impl SidePanelView {
             && b.filter == filter
             && b.expanded == expanded
             && b.collapsed == collapsed
+            && b.folders_collapsed == folders_collapsed
             && b.worktrees_enabled == worktrees_enabled
         {
             return;
@@ -264,6 +273,7 @@ impl SidePanelView {
                 filter: &filter,
                 expanded: &expanded,
                 remotes_collapsed: &collapsed,
+                folders_collapsed: &folders_collapsed,
             };
             (
                 build_rows(&inputs),
@@ -284,6 +294,7 @@ impl SidePanelView {
             filter,
             expanded,
             collapsed,
+            folders_collapsed,
             worktrees_enabled,
             valid: true,
         };

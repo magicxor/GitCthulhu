@@ -194,11 +194,13 @@ pub struct RepoUi {
     pub rebase_plan: Option<RebasePlan>,
     pub log_search: Option<LogSearchUi>,
     pub side_filter: SharedString,
-    /// The open sections of the side panel. Loaded, like [`Self::remotes_collapsed`], from the repository's preferences
-    /// when the tab opens; the tab stores them back (`RepoTab::save_side_panel`).
+    /// The open sections of the side panel. Loaded, like the collapsed remotes and folders, from the repository's
+    /// preferences when the tab opens; the tab stores them back (`RepoTab::save_side_panel`).
     pub side_expanded: SideExpansion,
     /// Names of the remotes whose branch lists are collapsed.
     pub remotes_collapsed: BTreeSet<String>,
+    /// Keys of the collapsed branch folders (`side_panel::model::folder_key`).
+    pub folders_collapsed: BTreeSet<String>,
     pub staged_filter: Option<SharedString>,
     pub unstaged_filter: Option<SharedString>,
     pub commit_files_filter: Option<SharedString>,
@@ -268,6 +270,7 @@ impl RepoUi {
             side_filter: SharedString::default(),
             side_expanded: SideExpansion::default(),
             remotes_collapsed: BTreeSet::new(),
+            folders_collapsed: BTreeSet::new(),
             staged_filter: None,
             unstaged_filter: None,
             commit_files_filter: None,

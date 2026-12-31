@@ -26,6 +26,8 @@ pub struct SidePanelPrefs {
     pub expanded: SideExpansion,
     /// Names of the remotes whose branch lists are collapsed.
     pub remotes_collapsed: BTreeSet<String>,
+    /// Keys of the collapsed branch folders (`side_panel::model::folder_key`).
+    pub folders_collapsed: BTreeSet<String>,
 }
 
 /// Preferences of one repository.

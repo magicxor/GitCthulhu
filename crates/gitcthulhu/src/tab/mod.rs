@@ -224,6 +224,7 @@ impl RepoTab {
             log_columns: prefs.log_columns,
             side_expanded: prefs.side_panel.expanded,
             remotes_collapsed: prefs.side_panel.remotes_collapsed,
+            folders_collapsed: prefs.side_panel.folders_collapsed,
             ..RepoUi::new()
         });
         let events = cx.new(|_| TabEvents);
@@ -351,6 +352,7 @@ impl RepoTab {
         let side_panel = crate::settings::SidePanelPrefs {
             expanded: ui.side_expanded.clone(),
             remotes_collapsed: ui.remotes_collapsed.clone(),
+            folders_collapsed: ui.folders_collapsed.clone(),
         };
         let path = self.path.clone();
         crate::app::update_repo_prefs(cx, move |prefs| {

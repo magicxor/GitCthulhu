@@ -79,11 +79,11 @@ gix = { version = "0.91.0", git = "https://github.com/GitoxideLabs/gitoxide", re
     "unstable",
 ] }
 gix-testtools = { version = "0.23.0", git = "https://github.com/GitoxideLabs/gitoxide", rev = "06ab439f13287279415a032f3128eb9395a6bb7e" }
-uuid = { version = "1.29", features = ["v4", "serde"] }
+uuid = { version = "1.30", features = ["v4", "serde"] }
 serde = { version = "1.0", features = ["derive", "std"] }
-serde_json = "1.0.157"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", default-features = false }
+serde_json = "1.0.158"
+thiserror = "2.0.28"
+tokio = { version = "1.55.1", default-features = false }
 keyring = { version = "3.6.3", features = [
     "apple-native",
     "windows-native",
@@ -97,13 +97,13 @@ parking_lot = "0.13.0"
 boolean-enums = { version = "0.4.1", features = ["serde"] }
 futures = "0.3.34"
 toml = "1.2.3"
-tracing = "0.1.44"
+tracing = "0.1.45"
 tempfile = "3.27"
 rand = "0.10.5"
 nix = "0.32.0"
-libc = "0.2.191"
+libc = "0.2.192"
 dirs = "7.0.0"
-reqwest = { version = "0.13.5", default-features = false, features = [
+reqwest = { version = "0.13.6", default-features = false, features = [
     "rustls",
     "json",
     "query",
@@ -112,7 +112,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 sha2 = "0.11"
 base64 = "0.23"
-notify = "9.0.0"
+notify = "9.0.1"
 # TODO: use a release containing the no-follow APIs needed on Windows (notify-rs/notify#716).
 file-id = { git = "https://github.com/notify-rs/notify", rev = "7edda71990a9c7f05c3e5e64cf873e1f0652d858", version = "0.2.3" }
 snapbox = { version = "1.2.2", features = ["json"] }
@@ -134,9 +134,9 @@ regex = { version = "1.13.2", default-features = false, features = [
 sysinfo = { version = "0.40.5", default-features = false }
 nonempty = "0.12.0"
 urlencoding = "2.1"
-smallvec = "1.16.6"
+smallvec = "1.16.8"
 bitflags = "2.13"
-similar = "3.2"
+similar = "3.3"
 infer = "0.22"
 lru = "0.19"
 semver = "1"

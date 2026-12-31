@@ -37,4 +37,4 @@ tempfile.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
 # A signal for one thread, and the handler Tokio's child processes install, for the handover.
 nix = { workspace = true, features = ["pthread", "signal"] }
-signal-hook = "0.4.6"
+signal-hook = "0.4.7"

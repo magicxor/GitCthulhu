@@ -11,14 +11,15 @@
 //! last one). The loaded files are also published in `RepoUi::commit_files`, which is
 //! where `RepoUi::diff_target` takes renames and the untracked files of a stash from.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, FocusHandle, IntoElement, KeyBinding,
-    Modifiers, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, Window,
+    Modifiers, Pixels, Render, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::backend::{CommitDetails, GitError, GitTime, ObjectId, details};
@@ -27,7 +28,6 @@ use crate::notifications::ToastKind;
 use crate::settings::state::UiStateGlobal;
 use crate::tab::ui::{CloseableView, FileList};
 use crate::tab::{ReadSlot, RepoUiEvent, TabCtx};
-use crate::widgets::BoundsCell;
 use crate::widgets::field::{SearchEvent, SearchField};
 use crate::widgets::file_tree::cyclic_file_row;
 
@@ -160,8 +160,8 @@ pub struct CommitChangesView {
     focus: FocusHandle,
     /// Height of the message box in dp while its gutter is dragged (otherwise the `UiState` height applies).
     drag_height: Option<f32>,
-    /// The bounds of the pane in the last frame: they limit the height of the message box.
-    pane: BoundsCell,
+    /// The height of the pane in the last frame: it limits the height of the message box.
+    pane_h: Rc<Cell<Pixels>>,
     copied: bool,
     copied_task: Option<Task<()>>,
     /// Tests: holds a finished load back (virtual time) so the loading states can be observed.
@@ -198,7 +198,7 @@ impl CommitChangesView {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             drag_height: None,
-            pane: BoundsCell::default(),
+            pane_h: Rc::new(Cell::new(gpui_kit::px(0.))),
             copied: false,
             copied_task: None,
             #[cfg(test)]
@@ -540,7 +540,7 @@ impl CommitChangesView {
     /// The largest height of the message box in dp: the header of the files, the open filter field and one file row
     /// stay visible.
     fn max_message_height(&self, window: &Window, cx: &App) -> f32 {
-        let pane = self.pane.get().size.height.as_f32();
+        let pane = self.pane_h.get().as_f32();
         if pane == 0. {
             // Not laid out yet: the layout limits the first frame.
             return f32::MAX;

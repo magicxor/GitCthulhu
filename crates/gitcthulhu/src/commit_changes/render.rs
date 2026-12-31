@@ -28,9 +28,7 @@ use crate::widgets::date::{DateFormat, format_date, local_offset_minutes};
 use crate::widgets::file_row::{DirectoryRow, FileRow};
 use crate::widgets::file_tree::TreeRow;
 use crate::widgets::scroll::list_scrollbar;
-use crate::widgets::{
-    HeaderBar34, IconButton, LinearProgress, TooltipText, VResizer, observed, track_bounds,
-};
+use crate::widgets::{HeaderBar34, IconButton, LinearProgress, TooltipText, VResizer, observed};
 
 /// Id of the list element (scroll state) and of its scrollbar.
 const LIST_ELEMENT: &str = "commit-changes-rows";
@@ -70,10 +68,31 @@ impl CommitChangesView {
             .pb(dp(metrics::PANE_EDGE_PAD))
             .flex()
             .flex_col()
-            .child(track_bounds(&self.pane))
+            .child(self.pane_tracker(cx))
             .child(self.files_column(&tokens, window, cx))
             .child(self.message_resizer(height, max, cx))
             .child(self.message_and_footer(height, &tokens, cx))
+    }
+
+    /// An invisible element that records the pane's height and repaints the view when it changes: the largest height
+    /// of the message box depends on it.
+    fn pane_tracker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cell = self.pane_h.clone();
+        let view = cx.entity().downgrade();
+        gpui_kit::canvas(
+            move |bounds, window, cx| {
+                if cell.replace(bounds.size.height) != bounds.size.height {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// The gutter between the files column and the message box.

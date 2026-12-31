@@ -918,6 +918,39 @@ fn a_low_pane_limits_the_message_box(cx: &mut TestAppContext) {
     .expect("window");
 }
 
+/// A pane that becomes higher asks for another frame by itself: the frame that finds the new height was still built
+/// with the limit of the old one.
+#[gpui_kit::test]
+fn a_higher_pane_repaints_with_the_new_limit(cx: &mut TestAppContext) {
+    let h = history();
+    let low = gpui_kit::size(px(1280.), px(420.));
+    let (handle, _app, tab) = mount_fixture(cx, &h.fixture, low);
+    cx.update(|cx| crate::settings::state::update(cx, |s| s.commit_message_height = 300.));
+    select_commit(cx, &tab, h.second);
+    render(cx, handle);
+    cx.run_until_parked();
+    let repaints = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _subscription = cx.update(|cx| {
+        let repaints = repaints.clone();
+        cx.observe(&view_of(&tab, cx), move |_, _| {
+            repaints.set(repaints.get() + 1)
+        })
+    });
+    render(cx, handle);
+    cx.run_until_parked();
+    assert_eq!(repaints.get(), 0, "the same height asks for nothing");
+
+    cx.simulate_window_resize(handle, DEFAULT_SIZE);
+    render(cx, handle);
+    cx.run_until_parked();
+    assert!(repaints.get() > 0, "the new height asks for a frame");
+    render(cx, handle);
+    cx.update_window(handle, |_, window, _| {
+        assert_height(window, ids::MESSAGE, 300.);
+    })
+    .expect("window");
+}
+
 fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);

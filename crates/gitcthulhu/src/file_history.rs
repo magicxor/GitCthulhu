@@ -9,15 +9,17 @@
 //! menu ([`FileHistoryView::row_menu`]).
 //!
 //! Like Gitnuro (09 §2.2) the view opens with no commit selected and an empty diff area; the diff appears on the
-//! first click.
+//! first click. Unlike Gitnuro the selected commit is highlighted, and Up / Down move the selection while the list has
+//! the keyboard focus: from the start, and again after a click on a row. The list is not cyclic, as it is loaded in
+//! pages: its last row is not the oldest commit until the walk is over.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, MouseDownEvent, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, UniformListScrollHandle, WeakEntity, Window, div,
-    uniform_list,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyBinding, MouseDownEvent, ParentElement as _, Render, ScrollStrategy, SharedString,
+    Styled as _, Subscription, UniformListScrollHandle, WeakEntity, Window, div, uniform_list,
 };
 use parking_lot::Mutex;
 
@@ -51,6 +53,19 @@ pub use rows::HistoryItem;
 
 #[cfg(test)]
 mod tests;
+
+/// Key context of the commit list (Up / Down move the selection).
+pub const HISTORY_LIST_CONTEXT: &str = "FileHistoryList";
+
+gpui_kit::actions!(
+    gitcthulhu_file_history,
+    [
+        /// Selects the commit above the selected one (Up).
+        SelectNewerRevision,
+        /// Selects the commit below the selected one (Down).
+        SelectOlderRevision,
+    ]
+);
 
 /// Element ids of the file history view.
 pub mod ids {
@@ -110,8 +125,10 @@ pub struct FileHistoryView {
     exhausted: bool,
     failed: bool,
     page: ReadSlot,
-    /// The clicked row (no highlight, 09 §2.2; kept for reloads).
+    /// The row whose diff is shown.
     selected: Option<usize>,
+    /// Keyboard focus of the list; a zero-size target that carries the key context.
+    focus: FocusHandle,
     /// The diff of the selected commit: unified/split, full file and the scroll position follow the settings and
     /// the target by themselves.
     diff_view: Entity<DiffView>,
@@ -143,12 +160,16 @@ impl FileHistoryView {
             failed: false,
             page: ReadSlot::default(),
             selected: None,
+            focus: cx.focus_handle(),
             diff_view,
             date_format: DateFormat::from_settings(&settings),
             list_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         view.load_page(cx);
+        // The arrows work without a click. The handle takes the focus before its element is drawn first, so that the
+        // same frame dispatches keys to it.
+        window.focus(&view.focus, cx);
         view
     }
 
@@ -247,7 +268,29 @@ impl FileHistoryView {
         cx.notify();
     }
 
-    /// A click on row `ix`: shows the diff of that commit.
+    /// The selected row.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// Up / Down: selects the neighbouring commit like a click (the diff follows) and scrolls it into view. Without a
+    /// selection Down starts at the newest commit. Stops at both ends; getting near the last loaded row requests the
+    /// next page.
+    fn move_selection(&mut self, older: bool, cx: &mut Context<Self>) {
+        let target = match (self.selected, older) {
+            (None, true) => Some(0),
+            (Some(ix), true) => Some(ix + 1),
+            (Some(ix), false) => ix.checked_sub(1),
+            (None, false) => None,
+        };
+        let Some(ix) = target.filter(|ix| *ix < self.items.len()) else {
+            return;
+        };
+        self.select(ix, cx);
+        self.list_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+    }
+
+    /// Selects row `ix`: shows the diff of that commit.
     pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(ix) else {
             return;
@@ -316,8 +359,11 @@ impl FileHistoryView {
         let view: WeakEntity<Self> = cx.weak_entity();
         let on_select = {
             let view = view.clone();
-            Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
+            let focus = self.focus.clone();
+            Rc::new(move |ix: usize, window: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| this.select(ix, cx)).ok();
+                // Up / Down move the selection from here on.
+                window.focus(&focus, cx);
             }) as Rc<dyn Fn(usize, &mut Window, &mut App)>
         };
         let on_menu = {
@@ -333,6 +379,7 @@ impl FileHistoryView {
         };
         let env = Rc::new(rows::RowEnv {
             tokens,
+            selected: self.selected,
             on_select,
             on_menu,
         });
@@ -352,12 +399,24 @@ impl FileHistoryView {
         })
         .track_scroll(&self.list_scroll)
         .size_full();
+        // The element that holds the keyboard focus also carries the key context and the actions.
+        let keyboard = div()
+            .key_context(HISTORY_LIST_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(
+                cx.listener(|this, _: &SelectNewerRevision, _, cx| this.move_selection(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectOlderRevision, _, cx| this.move_selection(true, cx)),
+            )
+            .size_0();
         observed(ids::HISTORY_LIST)
             .relative()
             .flex_none()
             .w(dp(m::LIST_W))
             .h_full()
             .bg(tokens.surface)
+            .child(keyboard)
             .child(list)
             .child(list_scrollbar("history-list-scrollbar", &self.list_scroll))
             .into_any_element()
@@ -416,6 +475,12 @@ impl Render for FileHistoryView {
     }
 }
 
-/// Registers the file history view's key bindings. Esc is the frame's `CloseLastView` (the history is a closeable
-/// view), so there is nothing to bind.
-pub fn register(_cx: &mut App) {}
+/// Registers the file history view's key bindings: Up / Down in [`HISTORY_LIST_CONTEXT`]. Esc is the frame's
+/// `CloseLastView` (the history is a closeable view).
+pub fn register(cx: &mut App) {
+    let context = Some(HISTORY_LIST_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", SelectNewerRevision, context),
+        KeyBinding::new("down", SelectOlderRevision, context),
+    ]);
+}

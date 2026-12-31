@@ -93,6 +93,56 @@ fn toggle(
         .into_any_element()
 }
 
+/// The two toggle pairs of the diff's layout: hunks / complete file and unified / split. They change the global
+/// settings, which every diff follows. `full_file` and `split` say which button of each pair is on.
+pub(crate) fn mode_toggles(full_file: bool, split: bool, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .pr(dp(m::TOGGLE_PAIR_GAP))
+                .child(toggle(
+                    ids::TOGGLE_HUNKS,
+                    AppIcon::Hunks,
+                    "Divide by hunks",
+                    !full_file,
+                    |cx| settings::update(cx, |s| s.diff_full_file = false),
+                    cx,
+                ))
+                .child(toggle(
+                    ids::TOGGLE_FULL_FILE,
+                    AppIcon::FullFile,
+                    "View the complete file",
+                    full_file,
+                    |cx| settings::update(cx, |s| s.diff_full_file = true),
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .child(toggle(
+                    ids::TOGGLE_UNIFIED,
+                    AppIcon::Unified,
+                    "Unified diff",
+                    !split,
+                    |cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Unified),
+                    cx,
+                ))
+                .child(toggle(
+                    ids::TOGGLE_SPLIT,
+                    AppIcon::Split,
+                    "Split diff",
+                    split,
+                    |cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Split),
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
 /// The 34 dp header of a loaded diff.
 pub(super) fn render(view: &DiffView, cx: &mut Context<DiffView>) -> AnyElement {
     let tokens = *cx.tokens();
@@ -104,52 +154,7 @@ pub(super) fn render(view: &DiffView, cx: &mut Context<DiffView>) -> AnyElement 
     let s = settings::get_or_default(cx);
     let full_file = s.diff_full_file;
     let split = loaded.doc.mode == DiffMode::Split;
-    let toggles = shows_toggles(&diff).then(|| {
-        div()
-            .flex()
-            .flex_none()
-            .child(
-                div()
-                    .flex()
-                    .pr(dp(m::TOGGLE_PAIR_GAP))
-                    .child(toggle(
-                        ids::TOGGLE_HUNKS,
-                        AppIcon::Hunks,
-                        "Divide by hunks",
-                        !full_file,
-                        |cx| settings::update(cx, |s| s.diff_full_file = false),
-                        cx,
-                    ))
-                    .child(toggle(
-                        ids::TOGGLE_FULL_FILE,
-                        AppIcon::FullFile,
-                        "View the complete file",
-                        full_file,
-                        |cx| settings::update(cx, |s| s.diff_full_file = true),
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .child(toggle(
-                        ids::TOGGLE_UNIFIED,
-                        AppIcon::Unified,
-                        "Unified diff",
-                        !split,
-                        |cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Unified),
-                        cx,
-                    ))
-                    .child(toggle(
-                        ids::TOGGLE_SPLIT,
-                        AppIcon::Split,
-                        "Split diff",
-                        split,
-                        |cx| settings::update(cx, |s| s.diff_view = DiffViewMode::Split),
-                        cx,
-                    )),
-            )
-    });
+    let toggles = shows_toggles(&diff).then(|| mode_toggles(full_file, split, cx));
     // While another file loads the shown document is stale: no file action on it.
     let stage_target = (!view.stale)
         .then(|| super::model::uncommitted(&loaded.wanted.target))

@@ -1,5 +1,5 @@
 //! The file history view (owned by G8; 09 §2.2). The tab creates it while `RepoUi::history` is set; it replaces the
-//! split area under the toolbar: header, a 300 dp list of the commits that changed the file (paged, followed
+//! split area under the toolbar: header (path, the diff's layout toggles, close), a 300 dp list of the commits that changed the file (paged, followed
 //! across renames) and the read-only diff of the clicked commit.
 //!
 //! Reads: the pager is created in the background together with its first page; the next page is requested when
@@ -29,13 +29,14 @@ use crate::backend::{
 };
 use crate::blame::view_header;
 use crate::diff::DiffView;
+use crate::diff::header::mode_toggles;
 use crate::diff::model::DiffDoc;
 use crate::icons::AppIcon;
 use crate::menus::{self, MenuItem};
 use crate::metrics::dp;
 use crate::metrics::history as m;
 use crate::notifications::ToastKind;
-use crate::settings::{self, SettingsGlobal};
+use crate::settings::{self, DiffViewMode, SettingsGlobal};
 use crate::tab::TabCtx;
 use crate::tab::read::ReadSlot;
 use crate::tab::ui::{CloseableView, RepoUiEvent};
@@ -381,6 +382,14 @@ impl Render for FileHistoryView {
         let tokens = *cx.tokens();
         let ctx = self.ctx.clone();
         let path = SharedString::from(self.path.to_str_lossy().into_owned());
+        // Always there, also for a commit whose diff has only one layout (an added file): the header must not change
+        // while the user steps through the commits.
+        let settings = settings::get_or_default(cx);
+        let toggles = mode_toggles(
+            settings.diff_full_file,
+            settings.diff_view == DiffViewMode::Split,
+            cx,
+        );
         observed(ids::FILE_HISTORY)
             .size_full()
             .flex()
@@ -391,6 +400,7 @@ impl Render for FileHistoryView {
                 ids::HISTORY_CLOSE,
                 ids::HISTORY_TITLE,
                 path,
+                Some(toggles),
                 move |_, cx| close(&ctx, cx),
                 cx,
             ))

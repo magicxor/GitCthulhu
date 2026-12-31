@@ -294,6 +294,76 @@ fn history_diff_follows_setting(cx: &mut TestAppContext) {
     });
 }
 
+/// The header has the layout toggles of the main diff's header: they switch the shown diff between hunks and the
+/// complete file and between one column and two, and they are there before a commit is clicked.
+#[gpui_kit::test]
+fn header_toggles_switch_the_diff_layout(cx: &mut TestAppContext) {
+    use crate::diff::ids as diff_ids;
+
+    let f = Fixture::new();
+    import_history(&f, 3);
+    let (handle, _app, tab) = mount_fixture(cx, &f, DEFAULT_SIZE);
+    let view = open(cx, handle, &tab, FILE);
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .expect("window");
+        frame(cx, handle);
+    };
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let doc = view.read(cx).diff_doc(cx).expect("the diff is shown");
+            (doc.mode, doc.rows.len())
+        })
+    };
+    cx.update_window(handle, |_, window, _| {
+        let header = bounds(window, ids::HISTORY_HEADER);
+        for id in [
+            diff_ids::TOGGLE_HUNKS,
+            diff_ids::TOGGLE_FULL_FILE,
+            diff_ids::TOGGLE_UNIFIED,
+            diff_ids::TOGGLE_SPLIT,
+        ] {
+            let toggle = bounds(window, id);
+            assert!(
+                toggle.top() >= header.top() && toggle.bottom() <= header.bottom(),
+                "{id} lies in the header"
+            );
+            assert!(
+                toggle.right() <= bounds(window, ids::HISTORY_CLOSE).left(),
+                "{id} stands before the close button"
+            );
+        }
+    })
+    .expect("window");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click((ids::HISTORY_ROW, 0usize), cx)
+    })
+    .expect("window");
+    frame(cx, handle);
+    let (mode, hunk_rows) = shown(cx);
+    assert_eq!(mode, DiffMode::Unified);
+
+    click(cx, diff_ids::TOGGLE_FULL_FILE);
+    let (_, full_rows) = shown(cx);
+    assert!(
+        full_rows > hunk_rows,
+        "the complete file has more rows than the hunk: {full_rows} > {hunk_rows}"
+    );
+    click(cx, diff_ids::TOGGLE_HUNKS);
+    assert_eq!(shown(cx), (DiffMode::Unified, hunk_rows));
+
+    click(cx, diff_ids::TOGGLE_SPLIT);
+    assert_eq!(shown(cx).0, DiffMode::Split);
+    assert_eq!(
+        cx.update(|cx| crate::settings::get_or_default(cx).diff_view),
+        DiffViewMode::Split,
+        "the toggle changes the setting the main diff follows too"
+    );
+    click(cx, diff_ids::TOGGLE_UNIFIED);
+    assert_eq!(shown(cx), (DiffMode::Unified, hunk_rows));
+}
+
 /// Spec 09 §2.2: X closes the history, and so does Esc; the split comes back.
 #[gpui_kit::test]
 fn history_closes_with_x_and_escape(cx: &mut TestAppContext) {

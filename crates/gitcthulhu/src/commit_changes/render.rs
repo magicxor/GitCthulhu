@@ -40,12 +40,17 @@ const MESSAGE_TEXT: &str = "commit-changes-message-text";
 const AUTHOR: &str = "commit-changes-author";
 const DATE: &str = "commit-changes-date";
 
-/// The least height of the files column in dp: its header and one file row.
-pub(super) fn files_min_height(cx: &App) -> f32 {
-    metrics::HEADER_BAR_H + metrics::line_heights(cx).file_row
-}
-
 impl CommitChangesView {
+    /// The least height of the files column in dp: its header, the open filter field and one file row.
+    pub(super) fn files_min_height(&self, cx: &App) -> f32 {
+        let search = if self.search.is_some() {
+            metrics::SEARCH_STRIP_H
+        } else {
+            0.
+        };
+        metrics::HEADER_BAR_H + search + metrics::line_heights(cx).file_row
+    }
+
     pub(super) fn render_view(
         &mut self,
         window: &mut Window,
@@ -163,7 +168,7 @@ impl CommitChangesView {
             .child(self.list(tokens, cx));
         div()
             .flex_1()
-            .min_h(dp(files_min_height(cx)))
+            .min_h(dp(self.files_min_height(cx)))
             .w_full()
             .flex()
             .flex_col()

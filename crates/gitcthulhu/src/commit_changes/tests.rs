@@ -901,6 +901,21 @@ fn a_low_pane_limits_the_message_box(cx: &mut TestAppContext) {
         500.,
         "the persisted height waits for a higher pane"
     );
+
+    // The filter field takes its 46 dp from the message, not from the file row.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(ids::TOGGLE_SEARCH, cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_height(window, ids::SEARCH, 46.);
+        assert_height(window, ids::LIST, 38.);
+        assert_height(window, ids::FOOTER, 72.);
+        assert_eq!(
+            bounds(window, ids::FOOTER).bottom(),
+            bounds(window, ids::COMMIT_CHANGES).bottom() - px(8.)
+        );
+    })
+    .expect("window");
 }
 
 fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {

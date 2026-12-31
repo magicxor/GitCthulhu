@@ -537,7 +537,8 @@ impl CommitChangesView {
         })
     }
 
-    /// The largest height of the message box in dp: the header of the files and one file row stay visible.
+    /// The largest height of the message box in dp: the header of the files, the open filter field and one file row
+    /// stay visible.
     fn max_message_height(&self, window: &Window, cx: &App) -> f32 {
         let pane = self.pane.get().size.height.as_f32();
         if pane == 0. {
@@ -549,7 +550,7 @@ impl CommitChangesView {
             - metrics::PANE_EDGE_PAD
             - FOOTER_H
             - metrics::SPLIT_GUTTER
-            - render::files_min_height(cx)
+            - self.files_min_height(cx)
     }
 
     // -- footer ----------------------------------------------------------------------------------------------

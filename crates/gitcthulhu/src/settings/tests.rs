@@ -187,10 +187,11 @@ fn ui_state_roundtrip() {
         (
             defaults.first_pane_width,
             defaults.third_pane_width,
-            defaults.terminal_height
+            defaults.terminal_height,
+            defaults.commit_message_height
         ),
-        (220., 330., 240.),
-        "pane and terminal defaults"
+        (220., 330., 240., 120.),
+        "pane, terminal and commit message defaults"
     );
     assert_eq!(
         defaults.window.placement,
@@ -212,6 +213,7 @@ fn ui_state_roundtrip() {
         first_pane_width: 301.5,
         third_pane_width: 222.0,
         terminal_height: 180.0,
+        commit_message_height: 95.0,
         window: WindowState {
             placement: PlacementKind::Floating,
             x: 10.,

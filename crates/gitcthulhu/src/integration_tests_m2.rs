@@ -1501,6 +1501,11 @@ fn milestone_1_settings_file_loads_with_milestone_2_defaults(cx: &mut TestAppCon
         crate::metrics::TERMINAL_DEFAULT_H,
         "the terminal height starts at its default"
     );
+    assert_eq!(
+        state.commit_message_height,
+        crate::metrics::COMMIT_MESSAGE_H,
+        "and so does the height of the commit message"
+    );
 
     // The app with these settings: the M2 features see the defaults.
     crate::test_support::init_app(cx);

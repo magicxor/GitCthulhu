@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext,
+    AnyWindowHandle, App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, point,
+    px,
 };
 
 use super::{COPIED_FOR, CommitChangesView, PROGRESS_DELAY, ids, platform};
@@ -132,14 +133,22 @@ fn layout_footer_and_message(cx: &mut TestAppContext) {
         assert_rect(window, ids::FOOTER, x, bottom - 72., inner_w, 72.);
         assert_rect(window, ids::MESSAGE, x, bottom - 72. - 120., inner_w, 120.);
         assert_rect(window, ids::AVATAR, x + 16., bottom - 72. + 16., 40., 40.);
-        // The files column (background colour) ends 4 dp above the message box: the gap shows the surface.
+        // The 8 dp gutter between the files column (background colour) and the message box shows the surface.
+        assert_rect(
+            window,
+            ids::MESSAGE_RESIZER,
+            x,
+            bottom - 72. - 120. - 8.,
+            inner_w,
+            8.,
+        );
         assert_rect(
             window,
             ids::FILES,
             x,
             y,
             inner_w,
-            hgt - 8. - 72. - 120. - 4.,
+            hgt - 8. - 72. - 120. - 8.,
         );
         // The first row sits right under the 34 dp header, 38 dp high (spaced).
         assert_rect(window, row(0), x, y + 34., inner_w, 38.);
@@ -816,6 +825,82 @@ fn file_kinds_follow_the_commit(cx: &mut TestAppContext) {
             ]
         );
     });
+}
+
+/// Dragging the gutter above the commit message resizes it between two lines and all but one file row; the height is
+/// persisted when the drag ends.
+#[gpui_kit::test]
+fn message_box_is_resizable(cx: &mut TestAppContext) {
+    let h = history();
+    let (handle, _app, tab) = mount_fixture(cx, &h.fixture, DEFAULT_SIZE);
+    select_commit(cx, &tab, h.second);
+    let stored = |cx: &mut TestAppContext| {
+        cx.update(|cx| crate::settings::state::get(cx).commit_message_height)
+    };
+    let drag = |cx: &mut TestAppContext, dy: f32| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let grab = bounds(window, ids::MESSAGE_RESIZER).center();
+            window.drag(grab, point(grab.x, grab.y + px(dy)), cx);
+            window.render_frame(cx);
+            let pane = bounds(window, ids::COMMIT_CHANGES);
+            assert_height(window, ids::FOOTER, 72.);
+            assert_eq!(
+                bounds(window, ids::FOOTER).bottom(),
+                pane.bottom() - px(8.),
+                "the footer stays at the bottom of the pane"
+            );
+            bounds(window, ids::MESSAGE).size.height.as_f32()
+        })
+        .expect("window")
+    };
+    assert_eq!(drag(cx, -80.), 200., "up: the message grows");
+    assert_eq!(stored(cx), 200., "and the height is persisted");
+    assert_eq!(drag(cx, 50.), 150., "down: it shrinks");
+    assert_eq!(drag(cx, 600.), 60., "two lines stay");
+    assert_eq!(stored(cx), 60.);
+    let largest = drag(cx, -650.);
+    assert_eq!(stored(cx), largest);
+    let pane_h = cx
+        .update_window(handle, |_, window, _| {
+            // The header and one 38 dp file row stay above the gutter.
+            assert_height(window, ids::FILES, 34. + 38.);
+            bounds(window, ids::COMMIT_CHANGES).size.height.as_f32()
+        })
+        .expect("window");
+    assert_eq!(largest, pane_h - 8. - 72. - 8. - 34. - 38.);
+
+    // The view follows the persisted height, which is what the next start of the app reads.
+    cx.update(|cx| crate::settings::state::update(cx, |s| s.commit_message_height = 90.));
+    render(cx, handle);
+    cx.update_window(handle, |_, window, _| {
+        assert_height(window, ids::MESSAGE, 90.);
+    })
+    .expect("window");
+}
+
+/// A pane too low for the persisted height shows less of the message, never less of the footer, and does not forget
+/// the height.
+#[gpui_kit::test]
+fn a_low_pane_limits_the_message_box(cx: &mut TestAppContext) {
+    let h = history();
+    let low = gpui_kit::size(px(1280.), px(420.));
+    let (handle, _app, tab) = mount_fixture(cx, &h.fixture, low);
+    cx.update(|cx| crate::settings::state::update(cx, |s| s.commit_message_height = 500.));
+    select_commit(cx, &tab, h.second);
+    render(cx, handle);
+    cx.update_window(handle, |_, window, _| {
+        let pane = bounds(window, ids::COMMIT_CHANGES);
+        assert_height(window, ids::FILES, 34. + 38.);
+        assert_height(window, ids::FOOTER, 72.);
+        assert_eq!(bounds(window, ids::FOOTER).bottom(), pane.bottom() - px(8.));
+    })
+    .expect("window");
+    assert_eq!(
+        cx.update(|cx| crate::settings::state::get(cx).commit_message_height),
+        500.,
+        "the persisted height waits for a higher pane"
+    );
 }
 
 fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {

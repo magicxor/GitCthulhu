@@ -1581,7 +1581,7 @@ pub struct RefList {
     pub local: Vec<LocalBranch>,
     /// Sorted by name; branches sorted.
     pub remotes: Vec<RemoteInfo>,
-    /// Sorted by name (version-aware: v1.10 after v1.9).
+    /// The newest version first (sorted by name, version-aware: v1.10, v1.9, v1.9-rc1).
     pub tags: Vec<TagInfo>,
     /// `stash@{0}` first.
     pub stashes: Vec<StashInfo>,

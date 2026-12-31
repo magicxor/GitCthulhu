@@ -2385,7 +2385,7 @@ fn fixture_tag_lifecycle(cx: &mut TestAppContext) {
             .map(|t| t.name.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names(cx), ["annot", "light"]);
+    assert_eq!(names(cx), ["light", "annot"]);
     assert!(
         model_refs(&tab, cx)
             .tags

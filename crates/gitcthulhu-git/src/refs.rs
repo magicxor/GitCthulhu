@@ -380,10 +380,11 @@ fn tag_info(
     }))
 }
 
-/// `tags` sorted by [`version_cmp`] of their names (stable). The sort moves indices; each tag is moved once.
+/// `tags` sorted by [`version_cmp`] of their names, the newest version first (stable). The sort moves indices; each
+/// tag is moved once.
 fn sorted_by_version(tags: Vec<TagInfo>) -> Vec<TagInfo> {
     let mut order: Vec<usize> = (0..tags.len()).collect();
-    order.sort_by(|&a, &b| version_cmp(&tags[a].name, &tags[b].name));
+    order.sort_by(|&a, &b| version_cmp(&tags[b].name, &tags[a].name));
     let mut slots: Vec<Option<TagInfo>> = tags.into_iter().map(Some).collect();
     order
         .into_iter()
@@ -391,7 +392,8 @@ fn sorted_by_version(tags: Vec<TagInfo>) -> Vec<TagInfo> {
         .collect()
 }
 
-/// Digit runs compare numerically, other runs bytewise (`v1.9` < `v1.10`).
+/// Digit runs compare numerically, other runs bytewise (`v1.9` < `v1.10`), and a version follows its pre-releases
+/// (`v1.0-rc1` < `v1.0`).
 ///
 /// Allocation-free: sorting 5k tags makes about 60k comparisons.
 fn version_cmp(a: &str, b: &str) -> Ordering {
@@ -408,19 +410,40 @@ fn version_cmp(a: &str, b: &str) -> Ordering {
                 .map_or(0, |pos| pos + 1)
         }
     };
-    for (x, y) in VersionRuns(&a[start..]).zip(VersionRuns(&b[start..])) {
-        let ord = match (x.0, y.0) {
-            (true, true) => {
-                let (xt, yt) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
-                xt.len().cmp(&yt.len()).then_with(|| xt.cmp(yt))
+    compare_runs(&a[start..], &b[start..])
+}
+
+/// [`version_cmp`] run by run. What follows a number orders as: a `-` suffix (a pre-release), the end of the name,
+/// anything else. Elsewhere a name comes before the names it is the beginning of.
+fn compare_runs(a: &str, b: &str) -> Ordering {
+    let (mut a_runs, mut b_runs) = (VersionRuns(a), VersionRuns(b));
+    let mut after_number = false;
+    loop {
+        let (x, y) = (a_runs.next(), b_runs.next());
+        let ord = match (x, y) {
+            // The same numbers and texts: only leading zeros differ, if anything.
+            (None, None) => return a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
+            (Some((true, x)), Some((true, y))) => {
+                let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                x.len().cmp(&y.len()).then_with(|| x.cmp(y))
             }
-            _ => x.1.cmp(y.1),
+            _ => {
+                let rank = |run: Option<(bool, &str)>| match run {
+                    Some((_, text)) if after_number && text.starts_with('-') => 0,
+                    None => 1,
+                    Some(_) => 2,
+                };
+                let text = |(_, text)| text;
+                rank(x)
+                    .cmp(&rank(y))
+                    .then_with(|| x.map(text).cmp(&y.map(text)))
+            }
         };
         if ord != Ordering::Equal {
             return ord;
         }
+        after_number = matches!(x, Some((true, _)));
     }
-    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
 /// The maximal runs of ASCII digits and of other characters of a string, as `(is_digit, run)`.
@@ -658,39 +681,111 @@ pub fn decorations(list: &RefList) -> Decorations {
 mod tests {
     use super::*;
 
-    /// The run-by-run comparison without the common-prefix shortcut, as a reference.
-    fn version_cmp_reference(a: &str, b: &str) -> Ordering {
-        for (x, y) in VersionRuns(a).zip(VersionRuns(b)) {
-            let ord = match (x.0, y.0) {
-                (true, true) => {
-                    let (xt, yt) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
-                    xt.len().cmp(&yt.len()).then_with(|| xt.cmp(yt))
-                }
-                _ => x.1.cmp(y.1),
-            };
-            if ord != Ordering::Equal {
-                return ord;
-            }
-        }
-        a.len().cmp(&b.len()).then_with(|| a.cmp(b))
-    }
+    const NAMES: [&str; 40] = [
+        "",
+        "v",
+        "v1",
+        "v01",
+        "v1.2",
+        "v1.10",
+        "v1.9",
+        "v1.9.1",
+        "v10.0",
+        "v100",
+        "v099",
+        "beta",
+        "beta2",
+        "beta10",
+        "1",
+        "10",
+        "01",
+        "a1b",
+        "a1c",
+        "a10b",
+        "ä1",
+        "ä10",
+        "äb",
+        "v1ä",
+        "v1ö",
+        "1.0-rc1",
+        "1.0-rc10",
+        "1.0",
+        "1.0.0",
+        "01.0",
+        "1.0+build",
+        "1.0-",
+        "1.0-rc",
+        "1.0-rc-1",
+        "beta-2",
+        "beta-",
+        "-1",
+        "1-",
+        "1.0-alpha+b",
+        "1.0a",
+    ];
 
     #[test]
     fn version_cmp_equals_the_run_by_run_comparison() {
-        let names = [
-            "", "v", "v1", "v01", "v1.2", "v1.10", "v1.9", "v1.9.1", "v10.0", "v100", "v099",
-            "beta", "beta2", "beta10", "1", "10", "01", "a1b", "a1c", "a10b", "ä1", "ä10", "äb",
-            "v1ä", "v1ö", "1.0-rc1", "1.0-rc10", "1.0", "1.0.0",
-        ];
-        for a in names {
-            for b in names {
+        for a in NAMES {
+            for b in NAMES {
                 assert_eq!(
                     version_cmp(a, b),
-                    version_cmp_reference(a, b),
-                    "{a:?} vs {b:?}"
+                    compare_runs(a, b),
+                    "the common-prefix shortcut changes nothing: {a:?} vs {b:?}"
                 );
             }
         }
+    }
+
+    /// `sort_by` may panic on anything else.
+    #[test]
+    fn version_cmp_is_a_total_order() {
+        for a in NAMES {
+            for b in NAMES {
+                assert_eq!(
+                    version_cmp(a, b),
+                    version_cmp(b, a).reverse(),
+                    "antisymmetric: {a:?} vs {b:?}"
+                );
+                for c in NAMES {
+                    assert!(
+                        version_cmp(a, b).is_gt()
+                            || version_cmp(b, c).is_gt()
+                            || version_cmp(a, c).is_le(),
+                        "transitive: {a:?} <= {b:?} <= {c:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_version_follows_its_prereleases() {
+        let mut names = [
+            "v1.0.1",
+            "v1.0",
+            "v1.0-rc10",
+            "beta-2",
+            "v1.0-rc2",
+            "v0.9",
+            "beta",
+            "v1.0-alpha",
+        ];
+        names.sort_by(|a, b| version_cmp(a, b));
+        assert_eq!(
+            names,
+            [
+                "beta",
+                "beta-2",
+                "v0.9",
+                "v1.0-alpha",
+                "v1.0-rc2",
+                "v1.0-rc10",
+                "v1.0",
+                "v1.0.1",
+            ],
+            "only a suffix of a version number is a pre-release: beta-2 follows beta"
+        );
     }
 
     #[test]

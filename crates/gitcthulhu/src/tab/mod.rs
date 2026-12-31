@@ -216,12 +216,14 @@ impl RepoTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let model = cx.new(|_| RepoModel::default());
-        let log_columns = cx
+        let prefs = cx
             .try_global::<crate::app::AppState>()
-            .map(|state| state.repo_prefs.get(&path).log_columns)
+            .map(|state| state.repo_prefs.get(&path))
             .unwrap_or_default();
         let ui = cx.new(|_| RepoUi {
-            log_columns,
+            log_columns: prefs.log_columns,
+            side_expanded: prefs.side_panel.expanded,
+            remotes_collapsed: prefs.side_panel.remotes_collapsed,
             ..RepoUi::new()
         });
         let events = cx.new(|_| TabEvents);
@@ -339,6 +341,20 @@ impl RepoTab {
         let path = self.path.clone();
         crate::app::update_repo_prefs(cx, move |prefs| {
             prefs.edit(&path, |pref| pref.log_columns = columns)
+        });
+    }
+
+    /// Stores what is open and collapsed in the tab's side panel for its repository (`repos.json`), so the next tab of
+    /// the repository opens with it.
+    pub fn save_side_panel(&mut self, cx: &mut Context<Self>) {
+        let ui = self.ctx.ui.read(cx);
+        let side_panel = crate::settings::SidePanelPrefs {
+            expanded: ui.side_expanded.clone(),
+            remotes_collapsed: ui.remotes_collapsed.clone(),
+        };
+        let path = self.path.clone();
+        crate::app::update_repo_prefs(cx, move |prefs| {
+            prefs.edit(&path, |pref| pref.side_panel = side_panel)
         });
     }
 

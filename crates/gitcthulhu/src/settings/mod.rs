@@ -16,7 +16,7 @@ pub mod repo_prefs;
 pub mod state;
 
 pub use io::{Loaded, SAVE_DEBOUNCE, backup_path, load, schedule_save, set_base, write_atomic};
-pub use repo_prefs::{RepoPref, RepoPrefs, Signoff};
+pub use repo_prefs::{RepoPref, RepoPrefs, SidePanelPrefs, Signoff};
 pub use state::{PlacementKind, UiState, UiStateGlobal, WindowState};
 
 /// "Lists spacing" (Appearance).

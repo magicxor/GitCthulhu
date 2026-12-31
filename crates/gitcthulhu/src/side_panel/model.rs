@@ -2,7 +2,7 @@
 //! thread) on refs/submodules/worktrees changes, filter changes and expansion changes; the Worktrees section exists
 //! only when `worktrees::section_enabled(cx)` (milestone 1: never).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::backend::{
     ByteSlice as _, FullName, LocalBranch, ObjectId, RefList, RemoteInfo, StashInfo, SubmoduleInfo,
@@ -137,7 +137,7 @@ pub struct RowInputs<'a> {
     /// Which sections are expanded.
     pub expanded: &'a SideExpansion,
     /// Names of the remotes whose branch lists are collapsed.
-    pub remotes_collapsed: &'a HashSet<String>,
+    pub remotes_collapsed: &'a BTreeSet<String>,
 }
 
 /// Case-insensitive substring match; `needle_lower` must already be lower-case (07 §6.2).

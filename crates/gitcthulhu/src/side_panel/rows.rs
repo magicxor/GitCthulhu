@@ -267,9 +267,9 @@ impl SidePanelView {
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_layer()))
             .active(move |s| s.bg(tokens.press_layer()))
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_section(section, cx)),
-            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_section(section, window, cx)
+            }))
             .when(section == Section::Worktrees, |header| {
                 // D0.7 (X6): right-click on the Worktrees header opens its menu (Add worktree, Prune worktrees).
                 let target = menus::worktree::header_target(&self.ctx);
@@ -442,7 +442,9 @@ impl SidePanelView {
             },
             height,
             tokens,
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_remote(&name, cx)),
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_remote(&name, window, cx)
+            }),
             context_menu(menu_target, refs::remote),
         )
     }
@@ -650,18 +652,35 @@ impl SidePanelView {
         }
     }
 
-    /// Expands or collapses a section (held per tab, not persisted).
-    pub(super) fn toggle_section(&mut self, section: Section, cx: &mut Context<Self>) {
+    /// Remembers what is expanded and collapsed for the repository.
+    fn save_expansion(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ctx
+            .with_tab(window, cx, |tab, _, cx| tab.save_side_panel(cx));
+        cx.notify();
+    }
+
+    /// Expands or collapses a section.
+    pub(super) fn toggle_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ctx.ui.update(cx, |ui, cx| {
             section.toggle(&mut ui.side_expanded);
             cx.emit(RepoUiEvent::TogglesChanged);
             cx.notify();
         });
-        cx.notify();
+        self.save_expansion(window, cx);
     }
 
     /// Collapses or expands the branch list of one remote.
-    pub(super) fn toggle_remote(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_remote(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = name.to_owned();
         self.ctx.ui.update(cx, |ui, cx| {
             if !ui.remotes_collapsed.remove(&name) {
@@ -670,7 +689,7 @@ impl SidePanelView {
             cx.emit(RepoUiEvent::TogglesChanged);
             cx.notify();
         });
-        cx.notify();
+        self.save_expansion(window, cx);
     }
 
     /// The "+" of a header: the New remote / New submodule dialog.

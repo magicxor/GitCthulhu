@@ -1,7 +1,7 @@
 use core::prelude::v1::test;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -280,7 +280,7 @@ fn op_kinds(tab: &Entity<RepoTab>, cx: &mut TestAppContext) -> Vec<crate::tab::o
 // ---- pure model -------------------------------------------------------------------------------------------------
 
 fn rows_of(seed: &RepoSeed, filter: &str, expanded: &SideExpansion) -> Vec<SideRow> {
-    let collapsed = HashSet::new();
+    let collapsed = BTreeSet::new();
     build_rows(&RowInputs {
         refs: Some(&seed.refs),
         submodules: &seed.submodules,
@@ -418,7 +418,7 @@ fn collapsed_sections_and_remotes_hide_their_rows() {
     let seed = refs_seed();
     let mut expanded = all_expanded();
     expanded.tags = false;
-    let mut collapsed = HashSet::new();
+    let mut collapsed = BTreeSet::new();
     collapsed.insert("origin".to_owned());
     let rows = build_rows(&RowInputs {
         refs: Some(&seed.refs),
@@ -456,7 +456,7 @@ fn collapsed_sections_and_remotes_hide_their_rows() {
 
 #[test]
 fn no_refs_yield_empty_sections() {
-    let collapsed = HashSet::new();
+    let collapsed = BTreeSet::new();
     let rows = build_rows(&RowInputs {
         refs: None,
         submodules: &[],
@@ -492,7 +492,7 @@ fn filter_applies_to_worktrees() {
         worktree("Scratch", None),
         worktree("docs", Some("feature/Search")),
     ];
-    let collapsed = HashSet::new();
+    let collapsed = BTreeSet::new();
     let rows_for = |filter: &str| {
         build_rows(&RowInputs {
             refs: None,
@@ -743,7 +743,7 @@ fn header_counts_and_hover_plus(cx: &mut TestAppContext) {
     );
 }
 
-/// 07 §6.3: a click anywhere on the header toggles the section; the state is per tab, in `RepoUi`.
+/// 07 §6.3: a click anywhere on the header toggles the section.
 #[gpui_kit::test]
 fn header_click_toggles_section(cx: &mut TestAppContext) {
     let (handle, _app, tab) = mount_seeded(cx, refs_seed(), DEFAULT_SIZE);
@@ -768,6 +768,71 @@ fn header_click_toggles_section(cx: &mut TestAppContext) {
     .expect("window");
     let expanded = cx.update(|cx| ctx.ui.read(cx).side_expanded.clone());
     assert!(expanded.tags && !expanded.local);
+}
+
+/// What the user expanded and collapsed is what the next tab of the same repository opens with (and so does the next
+/// start: the preferences are `repos.json`).
+#[gpui_kit::test]
+fn a_new_tab_of_the_repository_opens_with_the_same_trees(cx: &mut TestAppContext) {
+    use crate::tab::{PrompterMode, TabId, TabOptions};
+
+    let (handle, _app, tab) = mount_seeded(cx, refs_seed(), DEFAULT_SIZE);
+    let click = |cx: &mut TestAppContext, id: gpui_kit::SharedString| {
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .expect("window");
+        frame(cx, handle);
+    };
+    frame(cx, handle);
+    click(cx, ids::header(Section::Remotes));
+    click(cx, ids::remote("origin"));
+    click(cx, ids::header(Section::Stashes));
+    let trees = |tab: &Entity<RepoTab>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let ui = tab.read(cx).ctx().ui.read(cx);
+            (ui.side_expanded.clone(), ui.remotes_collapsed.clone())
+        })
+    };
+    let before = trees(&tab, cx);
+    assert_eq!(
+        before,
+        (
+            SideExpansion {
+                remotes: true,
+                stashes: false,
+                ..SideExpansion::default()
+            },
+            BTreeSet::from(["origin".to_owned()])
+        )
+    );
+    let again = cx
+        .update_window(handle, |_, window, cx| {
+            let path = tab.read(cx).path().clone();
+            cx.new(|cx| {
+                RepoTab::new(
+                    TabId::next(),
+                    crate::backend::handle::TabBackend::Inert(Arc::new(
+                        crate::test_support::InertBackend::default(),
+                    )),
+                    "again".into(),
+                    path,
+                    TabOptions {
+                        watch: false,
+                        prompter: PrompterMode::Refuse,
+                        auto_fetch: false,
+                    },
+                    window,
+                    cx,
+                )
+            })
+        })
+        .expect("window");
+    assert_eq!(trees(&again, cx), before);
+
+    // Back to the defaults: nothing is stored for the repository any more.
+    click(cx, ids::remote("origin"));
+    click(cx, ids::header(Section::Remotes));
+    click(cx, ids::header(Section::Stashes));
+    assert!(cx.update(|cx| cx.global::<crate::app::AppState>().repo_prefs.is_empty()));
 }
 
 /// 07 §6.5: a click on a remote row collapses its branches (no chevron).

@@ -313,6 +313,52 @@ fn repo_prefs_roundtrip_and_drop_defaults() {
 }
 
 #[test]
+fn side_panel_roundtrip_and_a_bad_value_resets_only_the_side_panel() {
+    use crate::settings::SidePanelPrefs;
+    use crate::tab::ui::SideExpansion;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).expect("mkdir");
+    let side_panel = SidePanelPrefs {
+        expanded: SideExpansion {
+            local: false,
+            tags: true,
+            ..SideExpansion::default()
+        },
+        remotes_collapsed: ["origin".to_owned()].into(),
+    };
+    let mut prefs = RepoPrefs::default();
+    prefs.edit(&repo, |p| p.side_panel = side_panel.clone());
+    let path = dir.path().join("repos.json");
+    prefs.save_to(&path).expect("save");
+    let Loaded::Ok(read) = RepoPrefs::load_from(&path) else {
+        panic!("a saved file must load as Ok");
+    };
+    assert_eq!(
+        read.get(&repo).side_panel,
+        side_panel,
+        "the trees survive a roundtrip"
+    );
+
+    let key = serde_json::to_string(&crate::settings::state::canonical(&repo))
+        .expect("a path is a JSON string");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{{key}:{{"signoff":{{"enabled":true,"text":"x"}},"side_panel":{{"expanded":7}}}}}}"#
+        ),
+    )
+    .expect("write");
+    let Loaded::Ok(read) = RepoPrefs::load_from(&path) else {
+        panic!("trees that do not fit must not make the file partial");
+    };
+    let pref = read.get(&repo);
+    assert!(pref.signoff.enabled, "the other preferences are kept");
+    assert_eq!(pref.side_panel, SidePanelPrefs::default());
+}
+
+#[test]
 fn log_columns_roundtrip_and_a_bad_value_resets_only_the_columns() {
     use crate::log_view::columns::{ColumnShares, LogColumns};
 

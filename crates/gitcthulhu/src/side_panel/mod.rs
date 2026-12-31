@@ -5,9 +5,10 @@
 //! section or remote is expanded or collapsed ([`model::build_rows`]); only the visible rows are turned into
 //! elements. After each paint the panel asks the tab for ahead/behind counts of the visible local branches that have
 //! a tracking ref (deferred, never during render). Expansion state, the filter and the selection live in
-//! [`RepoUi`](crate::tab::ui::RepoUi) / the model, never in per-row entities.
+//! [`RepoUi`](crate::tab::ui::RepoUi) / the model, never in per-row entities; the tab keeps the expansion state per
+//! repository (`RepoTab::save_side_panel`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -111,7 +112,7 @@ struct Built {
     generation: u64,
     filter: SharedString,
     expanded: SideExpansion,
-    collapsed: HashSet<String>,
+    collapsed: BTreeSet<String>,
     worktrees_enabled: bool,
     valid: bool,
 }
@@ -170,7 +171,7 @@ impl SidePanelView {
                 generation: 0,
                 filter: SharedString::default(),
                 expanded: SideExpansion::default(),
-                collapsed: HashSet::new(),
+                collapsed: BTreeSet::new(),
                 worktrees_enabled: false,
                 valid: false,
             },

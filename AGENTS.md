@@ -85,9 +85,9 @@ Several agents usually work at once, each in its own git worktree outside the ma
 - Dev/test builds carry line tables only for workspace crates and no debug info for dependencies (`[profile.dev]` in
   `Cargo.toml`).
 
-## gpui-kit pitfalls (0.13.0, Windows)
+## gpui-kit pitfalls (1.2.0, Windows)
 
-- gpui-kit is pinned (`=0.13.0`) and the GUI relies on its internals: check APIs against the sources in the cargo
+- gpui-kit is pinned (`=1.2.0`) and the GUI relies on its internals: check APIs against the sources in the cargo
   registry, not a gpui-kit git checkout (it drifts ahead of the release).
 - Platform side effects (clipboard, dialogs, spawning processes, opening URLs, revealing paths) panic on the gpui test
   platform: route them through an injectable services object and record them in tests.

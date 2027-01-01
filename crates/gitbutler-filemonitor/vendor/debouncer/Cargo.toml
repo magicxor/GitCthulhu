@@ -17,7 +17,7 @@ tracing.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 file-id.workspace = true
-walkdir = "3.1.0"
+walkdir = "3.1.1"
 
 mock_instant = { version = "0.6.1", optional = true }
 [dev-dependencies]

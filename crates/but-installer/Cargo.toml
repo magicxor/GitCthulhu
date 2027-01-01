@@ -36,7 +36,7 @@ base64 = "0.23.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # For archive extraction
-flate2 = "1.1"
+flate2 = "1.2"
 tar = "0.4"
 # For removing quarantine attribute on macOS
 xattr = "1.7.0"

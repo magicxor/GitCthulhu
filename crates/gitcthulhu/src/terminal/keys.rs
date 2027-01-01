@@ -11,7 +11,7 @@ use super::TERMINAL_CONTEXT;
 const TOGGLE_KEY: &str = "ctrl-`";
 
 /// `NoAction` bindings in the `Terminal` context: every app binding of an ancestor context (`ANCESTOR_KEYS`) but
-/// the toggle, and Tab / Shift+Tab, so these keys reach the terminal's key handler (gpui-pre `keymap.rs`: a
+/// the toggle, and Tab / Shift+Tab, so these keys reach the terminal's key handler (gpui `keymap.rs`: a
 /// `NoAction` binding in a deeper context suppresses the out-ranked bindings).
 pub(super) fn bindings(cx: &App) -> Vec<KeyBinding> {
     crate::actions::ANCESTOR_KEYS
